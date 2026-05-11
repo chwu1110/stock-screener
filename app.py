@@ -850,7 +850,8 @@ def get_all_data():
                     "_end_date": end_date_ts,
                     "_stock_id": stock_id,
                 })
-            except:
+            except Exception as e:
+                print(f"  跳過 {stock_id}: {e}")
                 continue
 
         s7b.sort(key=lambda x: x["_end_date"])
