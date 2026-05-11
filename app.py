@@ -500,6 +500,7 @@ def get_all_data():
     high  = data.get("price:最高價")
     low   = data.get("price:最低價")
     stock_info = data.get("company_basic_info")
+    disposal_info = data.get("disposal_information")  # FinLab 處置股資料
     name_dict = stock_info.set_index("stock_id")["公司簡稱"].to_dict()
     industry_dict = stock_info.set_index("stock_id")["產業類別"].to_dict()
 
@@ -518,10 +519,11 @@ def get_all_data():
     low_3m   = low_df[low_df.index     >= pd.to_datetime(start_3m)]
 
     # 存進全域
-    global _global_close_3m, _global_high_3m, _global_low_3m
+    global _global_close_3m, _global_high_3m, _global_low_3m, _global_disposal_info
     _global_close_3m = close_3m
     _global_high_3m  = high_3m
     _global_low_3m   = low_3m
+    _global_disposal_info = disposal_info
 
     close_1m = close_df[close_df.index >= pd.to_datetime(start_1m)]
 
@@ -707,16 +709,38 @@ def get_all_data():
         import re
         low_3m = _global_low_3m  # 盤中最低價
 
-        # 取今天或最近一天的處置股資料（已包含上市+上櫃）
-        today_str = date.today().strftime("%Y-%m-%d")
-        disposal_today = _disposal_history.get(today_str, {})
+        # 從 FinLab disposal_information 取得今日處置股
+        today_ts = pd.Timestamp(date.today())
+        disposal_info = _global_disposal_info
+        disposal_today = {}
+
+        if disposal_info is not None:
+            try:
+                # disposal_information 格式：index=公告日, columns=股票代號, values=處置資訊
+                # 找今天之前最近一天有資料的
+                di_df = pd.DataFrame(disposal_info)
+                di_df.index = pd.to_datetime(di_df.index.astype(str))
+                recent = di_df[di_df.index <= today_ts].iloc[-1] if len(di_df) > 0 else None
+                if recent is not None:
+                    for sid, val in recent.items():
+                        if pd.notna(val) and val:
+                            name = name_dict.get(str(sid), str(sid))
+                            # val 可能包含期間資訊
+                            disposal_today[str(sid)] = {"name": name, "period": str(val) if val else ""}
+                    print(f"FinLab disposal_information: {len(disposal_today)} 檔")
+            except Exception as e:
+                print(f"FinLab disposal_information 解析失敗: {e}")
+
+        # Fallback: 用 _disposal_history
         if not disposal_today:
-            # 找最近一天
-            for d_str in sorted(_disposal_history.keys(), reverse=True):
-                disposal_today = _disposal_history[d_str]
-                if disposal_today:
-                    print(f"處置股使用 {d_str} 的資料（共{len(disposal_today)}檔）")
-                    break
+            today_str = date.today().strftime("%Y-%m-%d")
+            disposal_today = _disposal_history.get(today_str, {})
+            if not disposal_today:
+                for d_str in sorted(_disposal_history.keys(), reverse=True):
+                    disposal_today = _disposal_history[d_str]
+                    if disposal_today:
+                        print(f"Fallback 處置股使用 {d_str} 的資料（共{len(disposal_today)}檔）")
+                        break
 
         print(f"處置股資料來源：共{len(disposal_today)}檔")
 
@@ -905,6 +929,7 @@ _global_disposal_2m = {}
 _global_close_3m = None
 _global_high_3m = None
 _global_low_3m = None
+_global_disposal_info = None
 _global_s1 = []
 _global_s3 = []
 _global_s4 = []
