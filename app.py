@@ -788,8 +788,7 @@ def get_all_data():
                     continue
 
                 if stock_id not in close_3m.columns:
-                    if stock_id in ["7711", "1591"]:
-                        print(f"  [{stock_id}] 不在 close_3m")
+                    print(f"  跳過 {stock_id}：不在 close_3m")
                     continue
                 prices = close_3m[stock_id].dropna()
                 if len(prices) < 1:
