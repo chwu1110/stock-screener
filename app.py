@@ -3,10 +3,7 @@ import finlab
 from finlab import data
 import pandas as pd
 from datetime import datetime, timedelta, date
-import json
 import requests
-import urllib3
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 from flask import Flask, render_template_string
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -14,155 +11,23 @@ app = Flask(__name__)
 
 FINLAB_API_KEY = "LBmwu3n0/lor77y1Z0aBH/Q0WBI6+bLJrA2TlchZAM1jb6jJaURRbaQRZRWjozwP#vip_m"
 
-# ── 處置股歷史（記憶體版，Railway 啟動時從 JSON 載入，之後每天自動更新）──
-_disposal_history = {}
+def is_valid_stock(sid):
+    if not sid:
+        return False
+    sid = sid.strip().upper().replace(".TWO", "").replace(".TW", "")
+    if len(sid) == 4 and sid.isdigit():
+        return True
+    return False
 
-def _fetch_disposal_twse():
-    urls = [
-        "https://www.twse.com.tw/rwd/zh/announcement/punish?response=json",
-        "https://www.twse.com.tw/zh/announcement/punish?response=json",
-        "https://www.twse.com.tw/exchangeReport/BWIBBU_d?response=json",
-    ]
-    stocks = {}
-    for url in urls:
-        try:
-            resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}, timeout=15, verify=False)
-            if resp.status_code != 200 or not resp.text.strip():
-                print(f"處置股上市 {url} 回應異常: status={resp.status_code}")
-                continue
-            d = resp.json()
-            if d.get("stat") == "OK":
-                for row in d.get("data", []):
-                    try:
-                        sid  = row[2].strip()
-                        name = row[3].strip()
-                        period  = row[6].strip() if len(row) > 6 else ""
-                        content = row[8].strip() if len(row) > 8 else ""
-                        if sid and sid not in stocks:
-                            stocks[sid] = {"name": name, "period": period,
-                                           "is_20min": "二十分鐘" in content, "market": "上市"}
-                    except:
-                        continue
-                if stocks:
-                    print(f"處置股上市抓取成功: {len(stocks)} 檔")
-                    break
-        except Exception as e:
-            print(f"處置股上市抓取失敗 {url}: {e}")
-    return stocks
 
-def _fetch_disposal_otc():
-    """從 TPEX OpenAPI 抓上櫃處置股"""
-    headers = {"User-Agent": "Mozilla/5.0"}
-    stocks = {}
+def clean_stock_id(sid):
+    """清洗股票代號：去除 .TW / .TWO 後綴，轉大寫"""
+    if not sid:
+        return ""
+    return sid.strip().upper().replace(".TWO", "").replace(".TW", "")
 
-    # 方法1：TPEX OpenAPI 官方端點
-    try:
-        resp = requests.get(
-            "https://www.tpex.org.tw/openapi/v1/tpex_disposal_information",
-            headers=headers, timeout=15, verify=False
-        )
-        if resp.status_code == 200:
-            data = resp.json()
-            if isinstance(data, list) and data:
-                for row in data:
-                    try:
-                        sid    = str(row.get("SecuritiesCompanyCode", "")).strip()
-                        name   = str(row.get("CompanyName", "")).strip()
-                        dp     = str(row.get("DisposalPeriod", "")).strip()
-                        def roc_yyyymmdd_to_ad(s):
-                            s = s.strip()
-                            if len(s) == 7:
-                                y = int(s[:3]) + 1911
-                                m = s[3:5]
-                                d = s[5:7]
-                                return f"{y}/{m}/{d}"
-                            return s
-                        if "~" in dp:
-                            pts = dp.split("~")
-                            period = f"{roc_yyyymmdd_to_ad(pts[0])}~{roc_yyyymmdd_to_ad(pts[1])}"
-                        else:
-                            period = dp
-                        is_20min = "20分鐘" in str(row.get("DisposalCondition", ""))
-                        if sid and sid not in stocks:
-                            stocks[sid] = {"name": name, "period": period,
-                                           "is_20min": is_20min, "market": "上櫃"}
-                    except:
-                        continue
-                if stocks:
-                    print(f"處置股上櫃抓取成功 (OpenAPI): {len(stocks)} 檔")
-                    return stocks
-    except Exception as e:
-        print(f"處置股上櫃 OpenAPI 失敗: {e}")
 
-    # 方法2：舊版 aaData 格式
-    for url in [
-        "https://www.tpex.org.tw/web/bulletin/disposal/disposal_result.php?l=zh-tw&o=json",
-        "https://www.tpex.org.tw/rwd/zh/announcement/punish?response=json",
-    ]:
-        try:
-            resp = requests.get(url, headers=headers, timeout=15, verify=False)
-            if resp.status_code != 200:
-                continue
-            data = resp.json()
-            rows = data.get("aaData", data.get("data", []))
-            for row in rows:
-                try:
-                    sid    = str(row[2]).strip()
-                    name   = str(row[3]).strip()
-                    period = str(row[6]).strip() if len(row) > 6 else ""
-                    content= str(row[8]).strip() if len(row) > 8 else ""
-                    is_20min = "20" in content or "二十分鐘" in content
-                    if sid and sid not in stocks:
-                        stocks[sid] = {"name": name, "period": period,
-                                       "is_20min": is_20min, "market": "上櫃"}
-                except:
-                    continue
-            if stocks:
-                print(f"處置股上櫃抓取成功 (legacy): {len(stocks)} 檔")
-                return stocks
-        except Exception as e:
-            print(f"處置股上櫃失敗 {url}: {e}")
 
-    print("處置股上櫃：所有方法皆失敗")
-    return stocks
-
-def refresh_disposal_from_github():
-    """每天從 GitHub 重新載入最新的處置股歷史"""
-    global _disposal_history
-    try:
-        github_url = "https://raw.githubusercontent.com/chwu1110/stock-screener/main/disposal_history.json"
-        resp = requests.get(github_url, timeout=15)
-        if resp.status_code == 200 and resp.text.strip():
-            _disposal_history = resp.json()
-            print(f"[排程] 從 GitHub 更新處置股歷史：{len(_disposal_history)} 天")
-        else:
-            print(f"[排程] GitHub 載入失敗: status={resp.status_code}")
-    except Exception as e:
-        print(f"[排程] 從 GitHub 讀取處置股失敗: {e}")
-
-def update_disposal_history():
-    """每天自動抓處置股資料存入記憶體，並同步到 disposal_history.json"""
-    global _disposal_history
-    today_str = date.today().strftime("%Y-%m-%d")
-    print(f"[排程] 更新處置股資料 {today_str}...")
-    twse = _fetch_disposal_twse()
-    otc  = _fetch_disposal_otc()
-    stocks = {**twse, **otc}
-    if stocks:
-        _disposal_history[today_str] = stocks
-        # 清除65天以前的資料
-        cutoff = (date.today() - timedelta(days=65)).strftime("%Y-%m-%d")
-        _disposal_history = {d: v for d, v in _disposal_history.items() if d >= cutoff}
-        # 同步寫回 JSON（讓重啟後不會遺失）
-        try:
-            history_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "disposal_history.json")
-            with open(history_path, "w", encoding="utf-8") as f:
-                json.dump(_disposal_history, f, ensure_ascii=False, indent=2)
-        except Exception as e:
-            print(f"寫入 disposal_history.json 失敗: {e}")
-        print(f"[排程] 處置股更新完成，共 {len(stocks)} 檔")
-    else:
-        print("[排程] 今天沒有抓到處置股資料")
 
 HOME_TEMPLATE = """
 <!DOCTYPE html>
@@ -288,6 +153,9 @@ DETAIL_TEMPLATE = """
         .updated { text-align: center; color: #475569; font-size: 12px; margin-top: 20px; }
         .below-ma10 td { background: rgba(248, 113, 113, 0.08); }
         .below-ma10:hover td { background: rgba(248, 113, 113, 0.15) !important; }
+        .search-box { padding: 8px 14px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; font-size: 14px; width: 220px; outline: none; }
+        .search-box:focus { border-color: #38bdf8; }
+        .hidden-row { display: none !important; }
     </style>
 </head>
 <body>
@@ -297,10 +165,11 @@ DETAIL_TEMPLATE = """
 
     <div class="top-bar">
         <div class="stat-box">
-            <div class="num">{{ stocks|length }}</div>
+            <div class="num" id="stock-count">{{ stocks|length }}</div>
             <div class="label">符合股票數</div>
         </div>
         {% if stocks %}
+        <input type="text" class="search-box" id="search-input" placeholder="搜尋股票代號或名稱..." onkeyup="filterTable(this.value)">
         <button class="btn-export" onclick="exportCSV()">匯出 CSV</button>
         {% endif %}
     </div>
@@ -340,6 +209,23 @@ DETAIL_TEMPLATE = """
     <p class="updated">資料來源：FinLab｜更新時間：{{ update_time }}</p>
 
 <script>
+function filterTable(val) {
+    var q = val.toLowerCase();
+    var rows = document.querySelectorAll("#main-table tbody tr");
+    var count = 0;
+    for (var i = 0; i < rows.length; i++) {
+        var txt = rows[i].textContent.toLowerCase();
+        if (txt.indexOf(q) !== -1) {
+            rows[i].style.display = "";
+            count++;
+        } else {
+            rows[i].style.display = "none";
+        }
+    }
+    var el = document.getElementById("stock-count");
+    if (el) el.textContent = count;
+}
+
 function exportCSV() {
     var table = document.getElementById('main-table');
     if (!table) return;
@@ -353,7 +239,7 @@ function exportCSV() {
         });
         lines.push(rowData.join(','));
     });
-    var csv = '﻿' + lines.join('
+    var csv = '\ufeff' + lines.join('
 ');
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     var a = document.createElement('a');
@@ -365,7 +251,7 @@ function exportCSV() {
 });
         lines.push(rowData.join(','));
     });
-    var csv = '﻿' + lines.join('
+    var csv = '\ufeff' + lines.join('
 ');
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     var a = document.createElement('a');
@@ -381,51 +267,7 @@ function exportCSV() {
 """
 
 
-def get_twse_realtime(stock_ids):
-    """從證交所抓上市即時股價，一次最多50檔"""
-    prices = {}
-    try:
-        ids_str = "|".join(stock_ids)
-        url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={ids_str}&json=1&delay=0"
-        headers = {"User-Agent": "Mozilla/5.0"}
-        resp = requests.get(url, headers=headers, timeout=10, verify=False)
-        data = resp.json()
-        now_str = datetime.now().strftime("%H:%M")
-        for item in data.get("msgArray", []):
-            sid = item.get("c", "")
-            price_str = item.get("z", "-")  # 最新成交價
-            if price_str and price_str != "-":
-                try:
-                    prices[sid] = {"price": float(price_str), "time": now_str}
-                except:
-                    pass
-    except Exception as e:
-        print(f"證交所即時API錯誤: {e}")
-    return prices
-
-def get_tpex_realtime(stock_ids):
-    """從櫃買中心抓上櫃即時股價"""
-    prices = {}
-    try:
-        ids_str = "|".join([f"otc_{sid}.tw" for sid in stock_ids])
-        url = f"https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch={ids_str}&json=1&delay=0"
-        headers = {"User-Agent": "Mozilla/5.0"}
-        resp = requests.get(url, headers=headers, timeout=10, verify=False)
-        data = resp.json()
-        now_str = datetime.now().strftime("%H:%M")
-        for item in data.get("msgArray", []):
-            sid = item.get("c", "")
-            price_str = item.get("z", "-")
-            if price_str and price_str != "-":
-                try:
-                    prices[sid] = {"price": float(price_str), "time": now_str}
-                except:
-                    pass
-    except Exception as e:
-        print(f"櫃買即時API錯誤: {e}")
-    return prices
-
-FUGLE_API_KEY = os.environ.get("FUGLE_API_KEY", "")
+FUGLE_API_KEY = "NmY0NjFhNjgtZjI2NC00N2Y5LTg5ODEtNDMwYmNkZTdhNzVmIDFmMDY0MzNkLTc1NDctNGE2NS1hNjI5LTM4ZDI1ZGE3ZGM1NA=="
 
 _realtime_cache = {"prices": {}, "time": None}
 
@@ -458,35 +300,31 @@ def get_all_data():
     finlab.login(api_token=FINLAB_API_KEY)
 
     today = datetime.today()
-    start_2026 = "2026-01-01"
-    start_1yr = (today - timedelta(days=90)).strftime("%Y-%m-%d")  # 改為3個月，加快速度
     start_3m = (today - timedelta(days=90)).strftime("%Y-%m-%d")
 
-    # 載入處置股歷史資料（從本地 JSON 載入，每天由排程自動更新）
-    disposal_history = _disposal_history
-    if not disposal_history:
-        try:
-            history_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "disposal_history.json")
-            if os.path.exists(history_path):
-                with open(history_path, "r", encoding="utf-8") as f:
-                    _disposal_history.update(json.load(f))
-                disposal_history = _disposal_history
-                print(f"處置股歷史從本地 JSON 載入：{len(disposal_history)} 天")
-        except Exception as e:
-            print(f"讀取處置股歷史失敗: {e}")
-        # 同時立刻抓今天的資料
-        update_disposal_history()
-        disposal_history = _disposal_history
-
-    # 整合兩個月內的歷史處置股
+    # 用 FinLab 取兩個月內處置股歷史（上市+上櫃全包）
     two_months_ago = (today - timedelta(days=60)).strftime("%Y-%m-%d")
     disposal_stocks_2m = {}
-    for date_str, stocks in disposal_history.items():
-        if date_str >= two_months_ago:
-            for sid, info in stocks.items():
+    try:
+        disp_df = data.get("disposal_information")
+        for _, row in disp_df.iterrows():
+            try:
+                sid   = clean_stock_id(str(row.get("stock_id", "")))
+                name  = str(row.get("證券名稱", "")).strip()
+                start = str(row.get("處置開始時間", ""))[:10]
+                end   = str(row.get("處置結束時間", ""))[:10]
+                if not sid or start < two_months_ago:
+                    continue
+                if not is_valid_stock(sid):
+                    continue
+                period = f"{start}~{end}" if end else start
                 if sid not in disposal_stocks_2m:
-                    disposal_stocks_2m[sid] = info
-    print(f"兩個月內處置股數: {len(disposal_stocks_2m)}, 含7721: {'7721' in disposal_stocks_2m}, 含6693: {'6693' in disposal_stocks_2m}")
+                    disposal_stocks_2m[sid] = {"name": name, "period": period}
+            except:
+                continue
+        print(f"FinLab 兩個月內處置股：{len(disposal_stocks_2m)} 檔")
+    except Exception as e:
+        print(f"FinLab disposal_information 失敗: {e}")
 
     # 存進全域，供即時策略12使用
     global _global_disposal_2m
@@ -500,7 +338,6 @@ def get_all_data():
     high  = data.get("price:最高價")
     low   = data.get("price:最低價")
     stock_info = data.get("company_basic_info")
-    disposal_info = data.get("disposal_information")  # FinLab 處置股資料
     name_dict = stock_info.set_index("stock_id")["公司簡稱"].to_dict()
     industry_dict = stock_info.set_index("stock_id")["產業類別"].to_dict()
 
@@ -519,11 +356,10 @@ def get_all_data():
     low_3m   = low_df[low_df.index     >= pd.to_datetime(start_3m)]
 
     # 存進全域
-    global _global_close_3m, _global_high_3m, _global_low_3m, _global_disposal_info
+    global _global_close_3m, _global_high_3m, _global_low_3m
     _global_close_3m = close_3m
     _global_high_3m  = high_3m
     _global_low_3m   = low_3m
-    _global_disposal_info = disposal_info
 
     close_1m = close_df[close_df.index >= pd.to_datetime(start_1m)]
 
@@ -561,9 +397,11 @@ def get_all_data():
             prev_date = is_limit_up.index[prev_idx]
             s1.append({
                 "股票代號": stock, "股票名稱": name_dict.get(stock, ""),
+                "產業別": industry_dict.get(stock, ""),
                 "第一天漲停日": str(prev_date)[:10], "第二天漲停日": str(date)[:10],
                 "第一天收盤": round(close_1m[stock].loc[prev_date], 2),
                 "第二天收盤": round(close_1m[stock].loc[date], 2),
+                "目前收盤價": round(close_1m[stock].dropna().iloc[-1], 2),
             })
     s1.sort(key=lambda x: x["第二天漲停日"], reverse=True)
 
@@ -622,12 +460,14 @@ def get_all_data():
             if stock not in s4_dict or gain > float(s4_dict[stock]["三日累積漲幅"].replace("%","")):
                 s4_dict[stock] = {
                     "股票代號": stock, "股票名稱": name_dict.get(stock, ""),
+                    "產業別": industry_dict.get(stock, ""),
                     "觸發條件": cond,
                     "第一天": str(d1)[:10], "第二天": str(d2)[:10], "第三天": str(d3)[:10],
                     "第一天收盤": round(close_1m[stock].loc[d1], 2),
                     "第二天收盤": round(close_1m[stock].loc[d2], 2),
                     "第三天收盤": round(close_1m[stock].loc[d3], 2),
                     "三日累積漲幅": f"{gain*100:.1f}%",
+                    "目前收盤價": round(close_1m[stock].dropna().iloc[-1], 2),
                 }
 
     s4 = list(s4_dict.values())
@@ -652,11 +492,13 @@ def get_all_data():
             if stock not in s5_dict or gain > float(s5_dict[stock]["四日累積漲幅"].replace("%","")):
                 s5_dict[stock] = {
                     "股票代號": stock, "股票名稱": name_dict.get(stock, ""),
+                    "產業別": industry_dict.get(stock, ""),
                     "觸發條件": cond,
                     "第一天": str(d1)[:10], "第二天": str(d2)[:10], "第三天": str(d3)[:10], "第四天": str(d4)[:10],
                     "第一天收盤": round(close_1m[stock].loc[d1], 2),
                     "第四天收盤": round(close_1m[stock].loc[d4], 2),
                     "四日累積漲幅": f"{gain*100:.1f}%",
+                    "目前收盤價": round(close_1m[stock].dropna().iloc[-1], 2),
                 }
 
     s5 = list(s5_dict.values())
@@ -683,10 +525,12 @@ def get_all_data():
                 d5 = series.index[idx]
                 s6_dict[stock] = {
                     "股票代號": stock, "股票名稱": name_dict.get(stock, ""),
+                    "產業別": industry_dict.get(stock, ""),
                     "第一天": str(d1)[:10], "第五天": str(d5)[:10],
                     "第一天收盤": round(close_1m[stock].loc[d1], 2),
                     "第五天收盤": round(close_1m[stock].loc[d5], 2),
                     "五日累積漲幅": f"{gain*100:.1f}%",
+                    "目前收盤價": round(close_1m[stock].dropna().iloc[-1], 2),
                 }
 
     s6 = list(s6_dict.values())
@@ -703,46 +547,37 @@ def get_all_data():
     # 策略七：懶載入，點進頁面才計算（避免啟動 timeout）
     s7 = []
 
-    # 策略七B：處置股 — 使用 _disposal_history 今日資料（最完整）
+    # 策略七B：處置股（使用 FinLab disposal_information）
     s7b = []
     try:
         import re
         low_3m = _global_low_3m  # 盤中最低價
 
-        # 從 FinLab disposal_information 取得今日處置股
-        today_ts = pd.Timestamp(date.today())
-        disposal_info = _global_disposal_info
+        # 用 FinLab 取目前正在處置中的股票（上市+上櫃）
+        today_str = date.today().strftime("%Y-%m-%d")
+        today_ts  = pd.Timestamp(today_str)
         disposal_today = {}
-
-        if disposal_info is not None:
-            try:
-                # disposal_information 格式：index=公告日, columns=股票代號, values=處置資訊
-                # 找今天之前最近一天有資料的
-                di_df = pd.DataFrame(disposal_info)
-                di_df.index = pd.to_datetime(di_df.index.astype(str))
-                recent = di_df[di_df.index <= today_ts].iloc[-1] if len(di_df) > 0 else None
-                if recent is not None:
-                    for sid, val in recent.items():
-                        if pd.notna(val) and val:
-                            name = name_dict.get(str(sid), str(sid))
-                            # val 可能包含期間資訊
-                            disposal_today[str(sid)] = {"name": name, "period": str(val) if val else ""}
-                    print(f"FinLab disposal_information: {len(disposal_today)} 檔")
-            except Exception as e:
-                print(f"FinLab disposal_information 解析失敗: {e}")
-
-        # Fallback: 用 _disposal_history
-        if not disposal_today:
-            today_str = date.today().strftime("%Y-%m-%d")
-            disposal_today = _disposal_history.get(today_str, {})
-            if not disposal_today:
-                for d_str in sorted(_disposal_history.keys(), reverse=True):
-                    disposal_today = _disposal_history[d_str]
-                    if disposal_today:
-                        print(f"Fallback 處置股使用 {d_str} 的資料（共{len(disposal_today)}檔）")
-                        break
-
-        print(f"處置股資料來源：共{len(disposal_today)}檔")
+        try:
+            disp_df_now = data.get("disposal_information")
+            for _, row in disp_df_now.iterrows():
+                try:
+                    sid   = clean_stock_id(str(row.get("stock_id", "")))
+                    name  = str(row.get("證券名稱", "")).strip()
+                    start = str(row.get("處置開始時間", ""))[:10]
+                    end   = str(row.get("處置結束時間", ""))[:10]
+                    if not sid or not end or not is_valid_stock(sid):
+                        continue
+                    if pd.Timestamp(end) < today_ts:
+                        continue  # 已出關
+                    period = f"{start}~{end}"
+                    # 同一檔有多筆時，保留 start 最新的那筆（最新一次處置）
+                    if sid not in disposal_today or start > disposal_today[sid].get("_start", ""):
+                        disposal_today[sid] = {"name": name, "period": period, "_start": start}
+                except:
+                    continue
+            print(f"FinLab 即時處置股：{len(disposal_today)} 檔（上市+上櫃）")
+        except Exception as e:
+            print(f"FinLab disposal_information 失敗: {e}")
 
         def parse_period(period_str):
             """解析處置期間，支援民國年/西元年、/或-分隔，回傳 (start_ts, end_ts, period_ad)"""
@@ -788,10 +623,12 @@ def get_all_data():
                     continue
 
                 if stock_id not in close_3m.columns:
-                    print(f"  跳過 {stock_id}：不在 close_3m")
+                    if stock_id in ["7711", "1591"]:
+                        print(f"  [{stock_id}] 不在 close_3m")
                     continue
                 prices = close_3m[stock_id].dropna()
-                if len(prices) < 1:
+                if len(prices) < 10:
+                    print(f"  跳過 {stock_id}：資料不足10筆({len(prices)}筆)")
                     continue
 
                 trading_days = prices.index[prices.index >= start_date]
@@ -799,9 +636,15 @@ def get_all_data():
                 today_idx = len(trading_days) + 1 if len(trading_days) > 0 and trading_days[-1] < today_ts else len(trading_days)
 
                 print(f"  {stock_id} 開始:{str(start_date)[:10]} 交易天數:{len(trading_days)} 估計今天第{today_idx}天")
+                if stock_id == "7711":
+                    h_debug = high_3m[stock_id].dropna() if stock_id in high_3m.columns else None
+                    if h_debug is not None:
+                        pre_debug = h_debug[h_debug.index < start_date]
+                        print(f"  [7711debug] 處置前最後10筆最高價: {pre_debug.tail(10).to_dict()}")
+                        print(f"  [7711debug] 前10日最高點: {pre_debug.tail(10).max()}")
 
-                ma10 = prices.rolling(10).mean()
-                ma20 = prices.rolling(20).mean()
+                ma10 = prices.rolling(10, min_periods=5).mean()
+                ma20 = prices.rolling(20, min_periods=10).mean()
                 hist_price = prices.iloc[-1]
                 current_ma10 = ma10.iloc[-1]
                 current_ma20 = ma20.iloc[-1]
@@ -812,10 +655,10 @@ def get_all_data():
                     if len(pre_highs) == 0:
                         # start_date 可能是非交易日，往前找
                         pre_highs = h[h.index <= start_date].iloc[:-1] if len(h[h.index <= start_date]) > 0 else h.iloc[:0]
-                    high_10d = pre_highs.iloc[-20:].max() if len(pre_highs) > 0 else h.max()
+                    high_10d = pre_highs.iloc[-10:].max() if len(pre_highs) > 0 else h.max()
                 else:
                     pre_prices = prices[prices.index < start_date]
-                    high_10d = pre_prices.iloc[-20:].max() if len(pre_prices) > 0 else prices.max()
+                    high_10d = pre_prices.iloc[-10:].max() if len(pre_prices) > 0 else prices.max()
 
                 # 處置期間最低點（用盤中最低價）
                 low_day = None
@@ -830,45 +673,47 @@ def get_all_data():
 
                 low_display = f"{low_val}（第{low_day}天）" if low_val is not None else "-"
 
+                # 回檔率 = 現在股價 / 處置前高點
+                if hist_price and high_10d and high_10d > 0:
+                    pullback_pct = round((hist_price / high_10d - 1) * 100, 1)
+                    pullback_display = f"{pullback_pct}%"
+                else:
+                    pullback_display = "-"
+
                 if pd.isna(current_ma10) or pd.isna(current_ma20):
+                    continue
+
+                # 過濾 20 元以下
+                if hist_price < 20:
                     continue
 
                 s7b.append({
                     "股票代號": stock_id,
                     "股票名稱": stock_name,
                     "處置期間": date_period_ad,
-                    "出關日": end_date_str,
+                    "出關日": (end_date_ts + pd.tseries.offsets.BDay(1)).strftime("%Y/%m/%d"),
                     "處置第幾天": f"第{today_idx}天",
                     "即時股價": round(hist_price, 2),
                     "昨收": round(hist_price, 2),
                     "處置前高點": round(high_10d, 2),
                     "處置期間最低": low_display,
+                    "回檔率": pullback_display,
+                    "_low_val": low_val,
                     "10日均線": round(current_ma10, 2),
                     "20日均線": round(current_ma20, 2),
                     "_below_ma10": hist_price < current_ma10,
                     "_end_date": end_date_ts,
                     "_stock_id": stock_id,
                 })
-            except Exception as e:
-                print(f"  跳過 {stock_id}: {e}")
+            except:
                 continue
 
         s7b.sort(key=lambda x: x["_end_date"])
 
-        # 批次抓即時股價（用 TWSE/TPEX 批次 API，速度快）
+        # 批次抓即時股價（Fugle）
         s7b_ids = [x["_stock_id"] for x in s7b]
         if s7b_ids:
-            # 依市場分組批次抓取
-            twse_ids = [f"tse_{sid}.tw" for sid in s7b_ids]
-            otc_ids  = [sid for sid in s7b_ids]  # get_tpex_realtime 會自動加 otc_ 前綴
-            rt_twse  = get_twse_realtime(twse_ids)
-            rt_tpex  = get_tpex_realtime(otc_ids)
-            rt_prices = {**rt_twse, **rt_tpex}
-            # fallback: 抓不到的用 Fugle
-            missing = [sid for sid in s7b_ids if sid not in rt_prices]
-            if missing:
-                rt_fugle = get_realtime_prices(missing)
-                rt_prices.update(rt_fugle)
+            rt_prices = get_realtime_prices(s7b_ids)
             for item in s7b:
                 item.pop("_end_date", None)
                 sid = item.pop("_stock_id")
@@ -898,11 +743,25 @@ def get_all_data():
                         item["10日均線"] = new_ma10
                         item["20日均線"] = new_ma20
                         item["處置前高點"] = high_10d
-                        # 處置期間最低：即時更新當天最低（保留原有格式不變）
-                        pass  # 處置期間最低已在初始計算時設定，即時不重算
+                        # 處置期間最低：和即時股價比較，取較低者
+                        low_val = item.get("_low_val")
+                        if low_val is not None:
+                            if rt_price < low_val:
+                                low_val = rt_price
+                                item["處置期間最低"] = f"{round(low_val, 2)}（今天）"
+                                item["_low_val"] = low_val
+                        else:
+                            low_val = rt_price
+                            item["處置期間最低"] = f"{round(low_val, 2)}（今天）"
+                            item["_low_val"] = low_val
+                        # 回檔率重算：用即時股價 / 處置前高點
+                        if high_10d > 0:
+                            pullback_pct = round((rt_price / high_10d - 1) * 100, 1)
+                            item["回檔率"] = f"{pullback_pct}%"
                         item["_below_ma10"] = rt_price < new_ma10
                     except Exception as e:
                         print(f"重新計算均線失敗 {sid}: {e}")
+                item.pop("_low_val", None)
 
         print(f"處置第五天: {len(s7b)}筆")
     except Exception as e:
@@ -928,7 +787,6 @@ _global_disposal_2m = {}
 _global_close_3m = None
 _global_high_3m = None
 _global_low_3m = None
-_global_disposal_info = None
 _global_s1 = []
 _global_s3 = []
 _global_s4 = []
@@ -1072,18 +930,18 @@ def strategy(sid):
 
     strategies = {
         1: {"title": "二手紅盤", "icon": "🔥", "desc": "最近一個月內，連續兩個交易日漲停的股票，依日期由新到舊排列",
-            "stocks": s1, "columns": ["股票代號", "股票名稱", "第一天漲停日", "第二天漲停日", "第一天收盤", "第二天收盤"]},
+            "stocks": s1, "columns": ["股票代號", "股票名稱", "產業別", "第一天漲停日", "第二天漲停日", "第一天收盤", "第二天收盤", "目前收盤價"]},
         3: {"title": "強勢股回檔", "icon": "📉", "desc": "最近3個月內任意5日漲幅≥30%，且目前從高點修正≥20%，修正最多的在前",
             "stocks": s3, "columns": ["股票代號", "股票名稱", "5日最大漲幅", "漲幅起始日", "漲幅結束日", "當時最高價", "目前股價", "從高點修正"]},
         4: {"title": "三手紅盤", "icon": "🀄", "desc": "最近一個月內，連續三天漲停 或 連續三天累積漲幅≥30%，依日期由新到舊排列",
-            "stocks": s4, "columns": ["股票代號", "股票名稱", "觸發條件", "第一天", "第二天", "第三天", "第一天收盤", "第二天收盤", "第三天收盤", "三日累積漲幅"]},
+            "stocks": s4, "columns": ["股票代號", "股票名稱", "產業別", "觸發條件", "第一天", "第二天", "第三天", "第一天收盤", "第二天收盤", "第三天收盤", "三日累積漲幅", "目前收盤價"]},
         5: {"title": "四手紅盤", "icon": "🎰", "desc": "最近一個月內，連續四天漲停 或 連續四天累積漲幅≥40%，依日期由新到舊排列",
-            "stocks": s5, "columns": ["股票代號", "股票名稱", "觸發條件", "第一天", "第二天", "第三天", "第四天", "第一天收盤", "第四天收盤", "四日累積漲幅"]},
+            "stocks": s5, "columns": ["股票代號", "股票名稱", "產業別", "觸發條件", "第一天", "第二天", "第三天", "第四天", "第一天收盤", "第四天收盤", "四日累積漲幅", "目前收盤價"]},
         6: {"title": "五手紅盤", "icon": "🔴", "desc": "最近一個月內，連續五天累積漲幅≥50%，依日期由新到舊排列",
-            "stocks": s6, "columns": ["股票代號", "股票名稱", "第一天", "第五天", "第一天收盤", "第五天收盤", "五日累積漲幅", "即時股價"]},
+            "stocks": s6, "columns": ["股票代號", "股票名稱", "產業別", "第一天", "第五天", "第一天收盤", "第五天收盤", "五日累積漲幅", "目前收盤價"]},
         7: None,  # 懶載入，下方單獨處理
         14: {"title": "處置股", "icon": "📅", "desc": "目前正在被處置的股票，最快出關的在前",
-            "stocks": s7b, "columns": ["股票代號", "股票名稱", "處置期間", "出關日", "處置第幾天", "即時股價", "昨收", "處置前高點", "處置期間最低", "10日均線", "20日均線"],
+            "stocks": s7b, "columns": ["股票代號", "股票名稱", "處置期間", "出關日", "處置第幾天", "即時股價", "昨收", "處置前高點", "處置期間最低", "回檔率", "10日均線", "20日均線"],
             "below_ma10_ids": {x["股票代號"] for x in s7b if x.get("_below_ma10")}},
     }
 
@@ -1141,9 +999,8 @@ def check_and_notify_s7():
                 name = stock["股票名稱"]
                 ma10 = stock.get("10日均線", "-")
                 ma20 = stock.get("20日均線", "-")
-                # 判斷是否還在處置中（今天的處置股清單裡有的就是）
-                today_disposal = _disposal_history.get(today_str, {})
-                is_active = sid in today_disposal
+                # 判斷是否還在處置中（用 disposal_stocks_2m 判斷）
+                is_active = sid in _global_disposal_2m
                 status = "🔴 處置中" if is_active else "⚪ 已結束"
                 line = f"{status} <b>{sid} {name}</b>\n即時價: {price} | 2月高點: {high} | 跌幅: {drop_pct:.1f}%\n10日線: {ma10} | 20日線: {ma20}"
                 alerts.append(line)
@@ -1155,18 +1012,13 @@ def check_and_notify_s7():
     except Exception as e:
         print(f"check_and_notify_s7 錯誤: {e}")
 
-# 啟動排程器：每天 14:30 自動更新處置股資料
+# 啟動排程器
 scheduler = BackgroundScheduler(timezone="Asia/Taipei")
-scheduler.add_job(update_disposal_history, "cron", hour=14, minute=30)
-scheduler.add_job(refresh_disposal_from_github, "cron", hour=14, minute=35)  # 本機push後Railway自動同步
 scheduler.add_job(lambda: (_cache.update({"data": None, "time": None}), _s7_cache.update({"data": None, "time": None})), "cron", hour=15, minute=0)
-scheduler.add_job(check_and_notify_s7, "interval", minutes=5)  # 每5分鐘檢查一次
+scheduler.add_job(check_and_notify_s7, "interval", minutes=5)
 scheduler.start()
 
-# 啟動時立刻從 GitHub 載入最新處置股資料
-refresh_disposal_from_github()
-
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 5000))
+    port = 5000
     print(f"🚀 啟動中，請用瀏覽器開啟 http://127.0.0.1:{port}")
-    app.run(host="0.0.0.0", port=port, debug=False)
+    app.run(host="127.0.0.1", port=port, debug=True)
