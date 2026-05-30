@@ -355,6 +355,13 @@ def get_all_data():
     high_3m  = high_df[high_df.index   >= pd.to_datetime(start_3m)]
     low_3m   = low_df[low_df.index     >= pd.to_datetime(start_3m)]
 
+    # 過濾20元以下的股票（3個月資料）
+    latest_close_3m = close_3m.iloc[-1]
+    valid_stocks_3m = latest_close_3m[latest_close_3m > 20].index.tolist()
+    close_3m = close_3m[valid_stocks_3m]
+    high_3m  = high_3m[[c for c in valid_stocks_3m if c in high_3m.columns]]
+    low_3m   = low_3m[[c for c in valid_stocks_3m if c in low_3m.columns]]
+
     # 存進全域
     global _global_close_3m, _global_high_3m, _global_low_3m
     _global_close_3m = close_3m
@@ -362,6 +369,12 @@ def get_all_data():
     _global_low_3m   = low_3m
 
     close_1m = close_df[close_df.index >= pd.to_datetime(start_1m)]
+
+    # 過濾20元以下的股票（全策略適用）
+    latest_close = close_1m.iloc[-1]
+    valid_stocks = latest_close[latest_close > 20].index.tolist()
+    close_1m = close_1m[valid_stocks]
+    print(f"過濾20元以下後剩餘股票數: {len(valid_stocks)}")
 
     # 釋放大型 DataFrame 節省記憶體
     del close_df
