@@ -112,6 +112,38 @@ HOME_TEMPLATE = """
             <div class="card-count">{{ counts[6] }}</div>
             <div class="card-count-label">符合股票數</div>
         </a>
+        <a href="/strategy/15" class="card">
+            <div class="card-icon">📈</div>
+            <div class="card-title">KD高檔鈍化</div>
+            <div class="card-desc">K值連續3日以上≥80，股價>20元，五日均量>500張，分初次/持續鈍化</div>
+            <div class="card-count">{{ counts[7] }}</div>
+            <div class="card-count-label">符合股票數</div>
+        </a>
+        <a href="/strategy/16" class="card">
+            <div class="card-icon">💹</div>
+            <div class="card-title">營收連續成長</div>
+            <div class="card-desc">連續3個月 YoY≥30% 且 MoM≥30%，股價>20元，五日均量>500張</div>
+            <div class="card-count">{{ counts[8] }}</div>
+            <div class="card-count-label">符合股票數</div>
+        </a>
+    </div>
+
+    <div class="section-title">🔍 市場分析</div>
+    <div class="grid">
+        <a href="/funds_flow" class="card card-emerging">
+            <div class="card-icon">💸</div>
+            <div class="card-title">資金流向</div>
+            <div class="card-desc">近5日外資+投信買賣超換算金額，按產業加總，互動式泡泡圖分析各產業資金動向</div>
+            <div class="card-count">產業分析</div>
+            <div class="card-count-label">互動式泡泡圖</div>
+        </a>
+        <a href="/market_signal" class="card card-emerging">
+            <div class="card-icon">🌡️</div>
+            <div class="card-title">市場溫度計</div>
+            <div class="card-desc">融資餘額趨勢、融資維持率、大盤漲跌對比，燈號判斷市場是否到達買點</div>
+            <div class="card-count">即時燈號</div>
+            <div class="card-count-label">買點偵測</div>
+        </a>
     </div>
 
     <p class="updated">資料來源：FinLab｜{{ update_time }}</p>
@@ -267,6 +299,547 @@ function exportCSV() {
 """
 
 
+KD_DETAIL_TEMPLATE = """
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }}</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Microsoft JhengHei', sans-serif; background: #0f172a; color: #e2e8f0; padding: 30px; }
+        .back { display: inline-block; margin-bottom: 20px; color: #38bdf8; text-decoration: none; font-size: 14px; }
+        .back:hover { text-decoration: underline; }
+        h1 { font-size: 22px; margin-bottom: 6px; color: #f8fafc; }
+        .subtitle { color: #94a3b8; font-size: 13px; margin-bottom: 24px; }
+        .top-bar { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+        .stat-box { display: inline-block; background: #1e293b; border-radius: 10px; padding: 8px 20px; }
+        .stat-box .num { font-size: 22px; font-weight: bold; color: #38bdf8; }
+        .stat-box .label { font-size: 12px; color: #94a3b8; }
+        .btn-export { background: #059669; color: white; border: none; border-radius: 8px; padding: 8px 18px; cursor: pointer; font-size: 13px; font-family: inherit; }
+        .btn-export:hover { background: #047857; }
+        .search-box { padding: 8px 14px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; font-size: 14px; width: 220px; outline: none; }
+        .search-box:focus { border-color: #38bdf8; }
+        .section-header { font-size: 16px; font-weight: bold; margin: 28px 0 10px 0; padding: 8px 14px; border-radius: 8px; }
+        .section-first { background: #1c3b2e; color: #4ade80; border-left: 4px solid #4ade80; }
+        .section-cont  { background: #3b1c1c; color: #f87171; border-left: 4px solid #f87171; }
+        .table-wrap { overflow-x: auto; border-radius: 12px; margin-bottom: 10px; }
+        table { width: 100%; border-collapse: collapse; background: #1e293b; }
+        thead tr { background: #0f172a; }
+        th { padding: 12px 16px; text-align: left; font-size: 13px; color: #94a3b8; font-weight: 600; white-space: nowrap; border-bottom: 1px solid #334155; }
+        td { padding: 11px 16px; font-size: 14px; border-top: 1px solid #334155; white-space: nowrap; }
+        tr:hover td { background: #263548; }
+        .stock-id { color: #38bdf8; font-weight: bold; }
+        .empty { text-align: center; color: #94a3b8; padding: 20px; background: #1e293b; border-radius: 12px; margin-bottom: 10px; }
+        .updated { text-align: center; color: #475569; font-size: 12px; margin-top: 20px; }
+    </style>
+</head>
+<body>
+    <a href="/" class="back">← 返回首頁</a>
+    <h1>{{ icon }} {{ title }}</h1>
+    <p class="subtitle">{{ desc }}</p>
+
+    <div class="top-bar">
+        <div class="stat-box">
+            <div class="num">{{ first_stocks|length + cont_stocks|length }}</div>
+            <div class="label">符合股票數</div>
+        </div>
+        <div class="stat-box">
+            <div class="num" style="color:#4ade80">{{ first_stocks|length }}</div>
+            <div class="label">初次鈍化</div>
+        </div>
+        <div class="stat-box">
+            <div class="num" style="color:#f87171">{{ cont_stocks|length }}</div>
+            <div class="label">持續鈍化</div>
+        </div>
+        <input type="text" class="search-box" id="search-input" placeholder="搜尋股票代號或名稱..." onkeyup="filterAll(this.value)">
+        <button class="btn-export" onclick="exportCSV()">匯出 CSV</button>
+    </div>
+
+    <div class="section-header section-first">🟢 初次鈍化（今天剛好是第3天）</div>
+    {% if first_stocks %}
+    <div class="table-wrap">
+    <table id="table-first">
+        <thead><tr>{% for col in columns %}<th>{{ col }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for s in first_stocks %}
+        <tr>
+            {% for col in columns %}
+            <td class="{% if col == '股票代號' %}stock-id{% endif %}">{{ s[col] }}</td>
+            {% endfor %}
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    <div class="empty">目前無初次鈍化股票</div>
+    {% endif %}
+
+    <div class="section-header section-cont">🔴 持續鈍化（K值已連續超過3天≥80）</div>
+    {% if cont_stocks %}
+    <div class="table-wrap">
+    <table id="table-cont">
+        <thead><tr>{% for col in columns %}<th>{{ col }}</th>{% endfor %}</tr></thead>
+        <tbody>
+        {% for s in cont_stocks %}
+        <tr>
+            {% for col in columns %}
+            <td class="{% if col == '股票代號' %}stock-id{% endif %}">{{ s[col] }}</td>
+            {% endfor %}
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    <div class="empty">目前無持續鈍化股票</div>
+    {% endif %}
+
+    <p class="updated">資料來源：FinLab｜更新時間：{{ update_time }}</p>
+
+<script>
+function filterAll(val) {
+    var q = val.toLowerCase();
+    ["table-first","table-cont"].forEach(function(id){
+        var rows = document.querySelectorAll("#"+id+" tbody tr");
+        for (var i = 0; i < rows.length; i++) {
+            rows[i].style.display = rows[i].textContent.toLowerCase().indexOf(q) !== -1 ? "" : "none";
+        }
+    });
+}
+function exportCSV() {
+    var lines = [];
+    var cols = {{ columns|tojson }};
+    lines.push(cols.map(function(c){ return '"'+c+'"'; }).join(','));
+    var allData = {{ (first_stocks + cont_stocks)|tojson }};
+    allData.forEach(function(row){
+        lines.push(cols.map(function(c){ return '"'+(row[c]||'').toString().replace(/,/g,'，')+'"'; }).join(','));
+    });
+    var csv = '﻿' + lines.join('\n');
+    var blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'KD高檔鈍化_' + new Date().toISOString().slice(0,10) + '.csv';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+</script>
+</body>
+</html>
+"""
+
+FUNDS_FLOW_TEMPLATE = """
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>資金流向分析</title>
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Microsoft JhengHei', sans-serif; background: #0f172a; color: #e2e8f0; padding: 30px; }
+        .back { display: inline-block; margin-bottom: 20px; color: #38bdf8; text-decoration: none; font-size: 14px; }
+        .back:hover { text-decoration: underline; }
+        h1 { font-size: 22px; margin-bottom: 6px; color: #f8fafc; }
+        .subtitle { color: #94a3b8; font-size: 13px; margin-bottom: 20px; }
+        .stats-bar { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+        .stat-pill { display: flex; align-items: center; gap: 8px; padding: 8px 20px; border-radius: 24px; font-size: 14px; font-weight: bold; }
+        .stat-pill .num { font-size: 24px; font-weight: bold; }
+        .pill-rising  { background: rgba(239,68,68,0.15);  border: 1px solid #ef4444; color: #fca5a5; }
+        .pill-rotating{ background: rgba(251,191,36,0.15); border: 1px solid #f59e0b; color: #fcd34d; }
+        .pill-waiting { background: rgba(100,116,139,0.15);border: 1px solid #475569; color: #94a3b8; }
+        .pill-ebbing  { background: rgba(34,197,94,0.15);  border: 1px solid #22c55e; color: #86efac; }
+        .chart-wrap { background: #1e293b; border-radius: 16px; padding: 20px; margin-bottom: 20px; border: 1px solid #334155; }
+        .legend-bar { display: flex; gap: 20px; margin-bottom: 12px; font-size: 13px; color: #94a3b8; flex-wrap: wrap; align-items: center; }
+        .legend-item { display: flex; align-items: center; gap: 6px; }
+        .legend-dot { width: 13px; height: 13px; border-radius: 50%; }
+        .quadrant-legend { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; font-size: 12px; }
+        .ql-item { padding: 8px 14px; border-radius: 8px; line-height: 1.4; }
+        .ql-rising  { background: rgba(239,68,68,0.08);  border: 1px solid rgba(239,68,68,0.25); }
+        .ql-ebbing  { background: rgba(34,197,94,0.08);  border: 1px solid rgba(34,197,94,0.25); }
+        .ql-rotating{ background: rgba(251,191,36,0.08); border: 1px solid rgba(251,191,36,0.25); }
+        .ql-waiting { background: rgba(100,116,139,0.08);border: 1px solid rgba(100,116,139,0.25); }
+        .updated { text-align: center; color: #475569; font-size: 12px; margin-top: 20px; }
+        .empty-msg { text-align: center; padding: 60px; color: #64748b; font-size: 15px; }
+    </style>
+</head>
+<body>
+    <a href="/" class="back">← 返回首頁</a>
+    <h1>💸 資金流向分析</h1>
+    <p class="subtitle">近5日外資+投信買賣超換算金額，按產業加總｜資料區間：{{ date_range }}｜更新：{{ update_time }}</p>
+
+    <div class="stats-bar">
+        <div class="stat-pill pill-rising">
+            <span>🔺 漲潮</span><span class="num">{{ stats['漲潮'] }}</span><span>產業</span>
+        </div>
+        <div class="stat-pill pill-rotating">
+            <span>🔄 輪動</span><span class="num">{{ stats['輪動'] }}</span><span>產業</span>
+        </div>
+        <div class="stat-pill pill-waiting">
+            <span>⏸ 觀望</span><span class="num">{{ stats['觀望'] }}</span><span>產業</span>
+        </div>
+        <div class="stat-pill pill-ebbing">
+            <span>🔻 退潮</span><span class="num">{{ stats['退潮'] }}</span><span>產業</span>
+        </div>
+    </div>
+
+    <div class="chart-wrap">
+        <div class="legend-bar">
+            <div class="legend-item"><div class="legend-dot" style="background:#ef4444;"></div>資金流入（外資+投信買超）</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#22c55e;"></div>資金流出（外資+投信賣超）</div>
+            <span style="color:#475569;">｜ 泡泡大小 = 累積金額絕對值</span>
+        </div>
+        <div id="bubble-chart" style="width:100%;height:600px;"></div>
+        <div class="quadrant-legend">
+            <div class="ql-item ql-rising">🔺 <b style="color:#fca5a5;">漲潮</b>（右上象限）：累積流入且加速，強勢吸金中</div>
+            <div class="ql-item ql-rotating">🔄 <b style="color:#fcd34d;">輪動</b>（右下/左上）：資金輪動，累積與流速方向不一致</div>
+            <div class="ql-item ql-waiting">⏸ <b style="color:#94a3b8;">觀望</b>：累積金額極小，籌碼沉澱、方向不明</div>
+            <div class="ql-item ql-ebbing">🔻 <b style="color:#86efac;">退潮</b>（左下象限）：累積流出且加速，資金持續撤離</div>
+        </div>
+    </div>
+
+    <script>
+    var industries = {{ industries_json | safe }};
+
+    if (!industries || industries.length === 0) {
+        document.getElementById('bubble-chart').innerHTML = '<div class="empty-msg">暫無資料，請確認基礎資料已載入（先開啟首頁觸發初始化）</div>';
+    } else {
+        var maxAbs = Math.max.apply(null, industries.map(function(d){ return d.abs_cumul; }));
+        var sizeRef = maxAbs > 0 ? (2.0 * maxAbs / (55 * 55)) : 0.01;
+
+        var inflow  = industries.filter(function(d){ return d.cumul > 0; });
+        var outflow = industries.filter(function(d){ return d.cumul <= 0; });
+
+        function makeTrace(arr, color, colorLine, name) {
+            return {
+                x: arr.map(function(d){ return d.cumul; }),
+                y: arr.map(function(d){ return d.avg; }),
+                text: arr.map(function(d){ return d.industry; }),
+                customdata: arr.map(function(d){ return [d.cumul, d.avg, d.category, d.abs_cumul]; }),
+                mode: 'markers+text',
+                type: 'scatter',
+                name: name,
+                marker: {
+                    size: arr.map(function(d){ return d.abs_cumul; }),
+                    sizemode: 'area',
+                    sizeref: sizeRef,
+                    sizemin: 10,
+                    color: color,
+                    line: { color: colorLine, width: 1.5 }
+                },
+                textposition: 'top center',
+                textfont: { size: 11 },
+                hovertemplate:
+                    '<b>%{text}</b><br>' +
+                    '5日累積：<b>%{customdata[0]:.2f} 億元</b><br>' +
+                    '日均流速：<b>%{customdata[1]:.2f} 億/天</b><br>' +
+                    '分類：%{customdata[2]}<br>' +
+                    '累積絕對值：%{customdata[3]:.2f} 億<extra></extra>'
+            };
+        }
+
+        var traceIn  = makeTrace(inflow,  'rgba(239,68,68,0.65)',  'rgba(239,68,68,0.9)',  '資金流入');
+        var traceOut = makeTrace(outflow, 'rgba(34,197,94,0.65)',  'rgba(34,197,94,0.9)',  '資金流出');
+
+        var layout = {
+            paper_bgcolor: '#1e293b',
+            plot_bgcolor:  '#0f172a',
+            font: { color: '#e2e8f0', family: 'Microsoft JhengHei, sans-serif' },
+            xaxis: {
+                title: { text: '近5日累積資金流向（億元）', font: { size: 13 } },
+                zeroline: true, zerolinecolor: '#64748b', zerolinewidth: 2,
+                gridcolor: '#1e293b', tickfont: { size: 11 }
+            },
+            yaxis: {
+                title: { text: '每日平均流速（億/天）', font: { size: 13 } },
+                zeroline: true, zerolinecolor: '#64748b', zerolinewidth: 2,
+                gridcolor: '#1e293b', tickfont: { size: 11 }
+            },
+            legend: { bgcolor: 'rgba(0,0,0,0)', bordercolor: '#334155', borderwidth: 1 },
+            annotations: [
+                { x: 0.99, y: 0.99, xref: 'paper', yref: 'paper', text: '漲潮', showarrow: false,
+                  font: { color: 'rgba(239,68,68,0.3)', size: 36, family: 'Microsoft JhengHei' }, xanchor: 'right', yanchor: 'top' },
+                { x: 0.01, y: 0.01, xref: 'paper', yref: 'paper', text: '退潮', showarrow: false,
+                  font: { color: 'rgba(34,197,94,0.3)',  size: 36, family: 'Microsoft JhengHei' }, xanchor: 'left',  yanchor: 'bottom' },
+                { x: 0.01, y: 0.99, xref: 'paper', yref: 'paper', text: '輪動', showarrow: false,
+                  font: { color: 'rgba(251,191,36,0.3)', size: 36, family: 'Microsoft JhengHei' }, xanchor: 'left',  yanchor: 'top' },
+                { x: 0.99, y: 0.01, xref: 'paper', yref: 'paper', text: '輪動', showarrow: false,
+                  font: { color: 'rgba(251,191,36,0.3)', size: 36, family: 'Microsoft JhengHei' }, xanchor: 'right', yanchor: 'bottom' }
+            ],
+            margin: { t: 20, b: 70, l: 80, r: 20 }
+        };
+
+        Plotly.newPlot('bubble-chart', [traceIn, traceOut], layout, { responsive: true, displaylogo: false });
+    }
+    </script>
+    <p class="updated">資料來源：FinLab（外資+投信三大法人）｜{{ update_time }}</p>
+</body>
+</html>
+"""
+
+MARKET_SIGNAL_TEMPLATE = """
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>市場溫度計</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: 'Microsoft JhengHei', sans-serif; background: #0f172a; color: #e2e8f0; padding: 30px; }
+        .back { display: inline-block; margin-bottom: 20px; color: #38bdf8; text-decoration: none; font-size: 14px; }
+        .back:hover { text-decoration: underline; }
+        h1 { font-size: 22px; margin-bottom: 6px; color: #f8fafc; }
+        .subtitle { color: #94a3b8; font-size: 13px; margin-bottom: 28px; }
+        .signal-box { display: flex; align-items: center; gap: 24px; background: #1e293b; border-radius: 16px; padding: 28px 32px; margin-bottom: 28px; border: 2px solid {{ signal_color }}44; }
+        .signal-icon { font-size: 64px; line-height: 1; }
+        .signal-label { font-size: 32px; font-weight: bold; color: {{ signal_color }}; }
+        .signal-sub { font-size: 14px; color: #94a3b8; margin-top: 6px; }
+        .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; margin-bottom: 28px; }
+        .metric-card { background: #1e293b; border-radius: 12px; padding: 20px 24px; border: 1px solid #334155; }
+        .metric-title { font-size: 13px; color: #94a3b8; margin-bottom: 10px; }
+        .metric-value { font-size: 28px; font-weight: bold; color: #f8fafc; }
+        .metric-unit { font-size: 13px; color: #64748b; margin-left: 4px; }
+        .metric-na { font-size: 18px; color: #475569; }
+        .section-title { font-size: 16px; font-weight: bold; color: #94a3b8; margin: 24px 0 12px 0; border-left: 3px solid #38bdf8; padding-left: 10px; }
+        table { width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 12px; overflow: hidden; margin-bottom: 28px; }
+        thead tr { background: #0f172a; }
+        th { padding: 11px 16px; text-align: left; font-size: 13px; color: #94a3b8; font-weight: 600; border-bottom: 1px solid #334155; white-space: nowrap; }
+        td { padding: 10px 16px; font-size: 14px; border-top: 1px solid #334155; white-space: nowrap; }
+        tr:hover td { background: #263548; }
+        .pos { color: #f87171; font-weight: bold; }
+        .neg { color: #4ade80; font-weight: bold; }
+        .neutral { color: #e2e8f0; }
+        .badge-red { background: #7f1d1d; color: #fca5a5; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+        .badge-orange { background: #7c2d12; color: #fdba74; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+        .badge-yellow { background: #78350f; color: #fde68a; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+        .badge-green { background: #14532d; color: #86efac; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+        .badge-purple { background: #3b0764; color: #c4b5fd; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+        .high-alert-box { background: #1e293b; border-radius: 16px; padding: 20px 24px; margin-bottom: 28px; border: 2px solid #dc262644; }
+        .high-alert-title { font-size: 14px; font-weight: bold; color: #f87171; margin-bottom: 12px; }
+        .high-alert-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+        .error-box { background: #1e293b; border: 1px solid #dc2626; border-radius: 10px; padding: 16px 20px; color: #f87171; font-size: 13px; margin-bottom: 16px; }
+        .updated { text-align: center; color: #475569; font-size: 12px; margin-top: 20px; }
+        .legend { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; font-size: 13px; }
+        .legend-item { display: flex; align-items: center; gap: 6px; }
+        .compare-row td:first-child { color: #94a3b8; }
+        .exceed { color: #4ade80; }
+        .not-exceed { color: #f87171; }
+    </style>
+</head>
+<body>
+    <a href="/" class="back">← 返回首頁</a>
+    <h1>🌡️ 市場溫度計</h1>
+    <p class="subtitle">融資餘額趨勢 × 大盤漲跌 × 融資維持率燈號｜資料來源：證交所｜{{ update_time }}</p>
+
+    {% if error %}
+    <div class="error-box">⚠️ 資料載入部分失敗：{{ error }}</div>
+    {% endif %}
+
+    <!-- 燈號 -->
+    <div class="signal-box">
+        <div class="signal-icon">{{ signal }}</div>
+        <div>
+            <div class="signal-label">{{ signal_label }}</div>
+            <div class="signal-sub">
+                {{ signal_sub }}
+                {% if maintenance_ratio is none %}（維持率資料暫無，以融資變化趨勢判斷）{% endif %}
+            </div>
+        </div>
+    </div>
+
+    <!-- 高檔警戒提示 -->
+    {% if maintenance_ratio is not none and maintenance_ratio > 170 %}
+    <div class="high-alert-box">
+        <div class="high-alert-title">⚠️ 高檔警戒：融資維持率偏高，歷史上此區間後市修正機率大</div>
+        <div class="high-alert-grid">
+            <div style="text-align:center;padding:10px;background:#0f172a;border-radius:8px;">
+                <div style="font-size:11px;color:#64748b;">🔴 極度過熱</div>
+                <div style="font-size:13px;color:#f87171;font-weight:bold;">&gt; 195%</div>
+            </div>
+            <div style="text-align:center;padding:10px;background:#0f172a;border-radius:8px;">
+                <div style="font-size:11px;color:#64748b;">🟠 過熱警戒</div>
+                <div style="font-size:13px;color:#f97316;font-weight:bold;">180~195%</div>
+            </div>
+            <div style="text-align:center;padding:10px;background:#0f172a;border-radius:8px;">
+                <div style="font-size:11px;color:#64748b;">🟡 偏高注意</div>
+                <div style="font-size:13px;color:#fbbf24;font-weight:bold;">170~180%</div>
+            </div>
+            <div style="text-align:center;padding:10px;background:#0f172a;border-radius:8px;">
+                <div style="font-size:11px;color:#64748b;">🟢 正常區間</div>
+                <div style="font-size:13px;color:#4ade80;font-weight:bold;">150~170%</div>
+            </div>
+            <div style="text-align:center;padding:10px;background:#0f172a;border-radius:8px;">
+                <div style="font-size:11px;color:#64748b;">💎 低檔買點</div>
+                <div style="font-size:13px;color:#818cf8;font-weight:bold;">&lt; 150%</div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 關鍵指標 -->
+    <div class="grid3">
+        <div class="metric-card">
+            <div class="metric-title">今日融資餘額</div>
+            {% if margin_balance is not none %}
+            <div class="metric-value">{{ margin_balance }}<span class="metric-unit">億元</span></div>
+            {% else %}
+            <div class="metric-na">資料載入中...</div>
+            {% endif %}
+        </div>
+        <div class="metric-card">
+            <div class="metric-title">大盤融資維持率（估算）</div>
+            {% if maintenance_ratio is not none %}
+            <div class="metric-value" style="color:{% if maintenance_ratio > 195 %}#dc2626{% elif maintenance_ratio > 180 %}#f97316{% elif maintenance_ratio > 170 %}#fbbf24{% elif maintenance_ratio < 140 %}#818cf8{% elif maintenance_ratio < 150 %}#818cf8{% else %}#4ade80{% endif %}">
+                {{ maintenance_ratio }}<span class="metric-unit">%</span>
+            </div>
+            {% else %}
+            <div class="metric-na">API 未提供市值欄位</div>
+            {% endif %}
+        </div>
+        <div class="metric-card">
+            <div class="metric-title">融資20日變化幅度</div>
+            {% set mc20 = margin_changes["20d"] %}
+            {% if mc20 is not none %}
+            <div class="metric-value {% if mc20 < 0 %}neg{% else %}pos{% endif %}">
+                {% if mc20 > 0 %}+{% endif %}{{ mc20 }}<span class="metric-unit">%</span>
+            </div>
+            {% else %}
+            <div class="metric-na">資料不足</div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- 融資 vs 大盤對比 -->
+    <div class="section-title">融資減少幅度 vs 大盤漲跌幅</div>
+    <table>
+        <thead>
+            <tr>
+                <th>期間</th>
+                <th>融資餘額變化</th>
+                <th>大盤漲跌</th>
+                <th>融資減少 > 大盤跌幅</th>
+                <th>說明</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in margin_vs_taiex %}
+            <tr class="compare-row">
+                <td>{{ row.period }}</td>
+                <td class="{% if row.margin_change < 0 %}neg{% else %}pos{% endif %}">
+                    {% if row.margin_change > 0 %}+{% endif %}{{ "%.2f"|format(row.margin_change) }}%
+                </td>
+                <td class="{% if row.taiex_change < 0 %}neg{% else %}pos{% endif %}">
+                    {% if row.taiex_change > 0 %}+{% endif %}{{ "%.2f"|format(row.taiex_change) }}%
+                </td>
+                <td>
+                    {% if row.margin_drop_exceeds %}
+                    <span class="exceed">✅ 是（去槓桿訊號）</span>
+                    {% else %}
+                    <span class="not-exceed">❌ 否</span>
+                    {% endif %}
+                </td>
+                <td style="color:#64748b;font-size:13px;">
+                    {% if row.margin_change < 0 and row.taiex_change < 0 %}融資與大盤同步下跌{% elif row.margin_change < 0 and row.taiex_change >= 0 %}大盤持穩但融資仍在減少{% elif row.margin_change >= 0 %}融資持續擴張{% endif %}
+                </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="5" style="text-align:center;color:#475569;padding:30px;">資料不足，無法計算</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <!-- 融資各期變化 -->
+    <div class="section-title">融資餘額變化幅度</div>
+    <table>
+        <thead>
+            <tr><th>期間</th><th>融資變化</th><th>大盤漲跌</th></tr>
+        </thead>
+        <tbody>
+            {% for days, key, label in [("5", "5d", "近5日"), ("10", "10d", "近10日"), ("20", "20d", "近20日")] %}
+            {% set mc = margin_changes[key] %}
+            {% set tc = taiex_changes[key] %}
+            <tr>
+                <td>{{ label }}</td>
+                <td class="{% if mc is not none %}{% if mc < 0 %}neg{% else %}pos{% endif %}{% endif %}">
+                    {% if mc is not none %}{% if mc > 0 %}+{% endif %}{{ "%.2f"|format(mc) }}%{% else %}—{% endif %}
+                </td>
+                <td class="{% if tc is not none %}{% if tc < 0 %}neg{% else %}pos{% endif %}{% endif %}">
+                    {% if tc is not none %}{% if tc > 0 %}+{% endif %}{{ "%.2f"|format(tc) }}%{% else %}—{% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <!-- 燈號說明 -->
+    <div class="section-title">燈號說明</div>
+    <table>
+        <thead><tr><th>燈號</th><th>維持率條件</th><th>意義</th></tr></thead>
+        <tbody>
+            <tr><td>🔴 極度過熱</td><td>維持率 &gt; 195%</td><td style="color:#f87171;">歷史最危險區間，強烈建議減碼，暴跌機率高</td></tr>
+            <tr><td>🟠 過熱警戒</td><td>維持率 180~195%</td><td style="color:#f97316;">槓桿過高，注意風險，可逐步獲利了結</td></tr>
+            <tr><td>🟡 偏高注意</td><td>維持率 170~180%</td><td style="color:#fbbf24;">偏高區間，留意回檔，謹慎追高</td></tr>
+            <tr><td>🟢 正常</td><td>維持率 150~170%</td><td style="color:#4ade80;">槓桿在安全區間，市場健康</td></tr>
+            <tr><td>💎 低檔買點</td><td>維持率 &lt; 150%（&lt;140% 為強力買點）</td><td style="color:#818cf8;">籌碼洗乾淨，歷史每次都是重要買點</td></tr>
+        </tbody>
+    </table>
+
+    <!-- 高檔歷史對照表 -->
+    <div class="section-title">⚠️ 高檔歷史對照表（維持率過高 → 後市大跌）</div>
+    <table>
+        <thead>
+            <tr><th>時期</th><th>維持率</th><th>背景事件</th><th>後市結果</th></tr>
+        </thead>
+        <tbody>
+            {% for rec in high_history_records %}
+            <tr>
+                <td style="font-weight:bold;">{{ rec.period }}</td>
+                <td>
+                    {% if rec.ratio == "198%" or rec.ratio == "極高" %}
+                    <span class="badge-red">{{ rec.ratio }}</span>
+                    {% else %}
+                    <span class="badge-orange">{{ rec.ratio }}</span>
+                    {% endif %}
+                </td>
+                <td>{{ rec.event }}</td>
+                <td style="font-size:13px;color:#f87171;font-weight:bold;">{{ rec.outcome }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <!-- 低檔歷史紀錄 -->
+    <div class="section-title">💎 過去20年低於140%/150%歷史紀錄（每次都是重要買點）</div>
+    <table>
+        <thead>
+            <tr><th>期間</th><th>維持率水位</th><th>背景事件</th><th>歷史意義</th></tr>
+        </thead>
+        <tbody>
+            {% for rec in history_records %}
+            <tr>
+                <td>{{ rec.period }}</td>
+                <td>
+                    {% if rec.level == "< 140%" %}
+                    <span class="badge-purple">{{ rec.level }}</span>
+                    {% else %}
+                    <span class="badge-yellow">{{ rec.level }}</span>
+                    {% endif %}
+                </td>
+                <td>{{ rec.event }}</td>
+                <td style="font-size:13px;color:#94a3b8;">{{ rec.note }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <p class="updated">資料來源：證交所 MI_MARGN API（融資）＋ Yahoo Finance（大盤）｜{{ update_time }}</p>
+</body>
+</html>
+"""
+
 FUGLE_API_KEY = "NmY0NjFhNjgtZjI2NC00N2Y5LTg5ODEtNDMwYmNkZTdhNzVmIDFmMDY0MzNkLTc1NDctNGE2NS1hNjI5LTM4ZDI1ZGE3ZGM1NA=="
 
 _realtime_cache = {"prices": {}, "time": None}
@@ -341,8 +914,9 @@ def get_all_data():
     name_dict = stock_info.set_index("stock_id")["公司簡稱"].to_dict()
     industry_dict = stock_info.set_index("stock_id")["產業類別"].to_dict()
 
-    global _global_industry_dict
+    global _global_industry_dict, _global_name_dict
     _global_industry_dict = industry_dict
+    _global_name_dict = name_dict
 
     close_df = pd.DataFrame(close.values, index=pd.to_datetime(close.index.astype(str)), columns=close.columns)
     high_df  = pd.DataFrame(high.values,  index=pd.to_datetime(high.index.astype(str)),  columns=high.columns)
@@ -367,6 +941,14 @@ def get_all_data():
     _global_close_3m = close_3m
     _global_high_3m  = high_3m
     _global_low_3m   = low_3m
+
+    # 載入成交量（供 KD 策略使用）
+    volume_raw = data.get("price:成交股數")
+    volume_df2 = pd.DataFrame(volume_raw.values, index=pd.to_datetime(volume_raw.index.astype(str)), columns=volume_raw.columns)
+    volume_3m = volume_df2[volume_df2.index >= pd.to_datetime(start_3m)]
+    del volume_raw, volume_df2
+    global _global_volume_3m
+    _global_volume_3m = volume_3m
 
     close_1m = close_df[close_df.index >= pd.to_datetime(start_1m)]
 
@@ -781,16 +1363,80 @@ def get_all_data():
         print(f"處置第五天錯誤: {e}")
         s7b = []
 
+    # 策略十五：KD高檔鈍化
+    s15 = []
+    try:
+        common_stocks = [s for s in close_3m.columns if s in high_3m.columns and s in low_3m.columns]
+        c3 = close_3m[common_stocks]
+        h3 = high_3m[common_stocks]
+        l3 = low_3m[common_stocks]
+
+        low_min_9  = l3.rolling(9, min_periods=1).min()
+        high_max_9 = h3.rolling(9, min_periods=1).max()
+        denom = (high_max_9 - low_min_9)
+        denom[denom == 0] = float('nan')
+        rsv = ((c3 - low_min_9) / denom * 100).clip(0, 100).fillna(50)
+
+        k_df = rsv.ewm(alpha=1/3, adjust=False).mean()
+        d_df = k_df.ewm(alpha=1/3, adjust=False).mean()
+
+        for stock in common_stocks:
+            try:
+                if not is_valid_stock(stock):
+                    continue
+                above_80 = (k_df[stock] >= 80)
+                if not above_80.iloc[-1]:
+                    continue
+                days = 0
+                for v in reversed(above_80.values):
+                    if v:
+                        days += 1
+                    else:
+                        break
+                if days < 3:
+                    continue
+
+                latest_close = close_3m[stock].dropna().iloc[-1]
+                if pd.isna(latest_close) or latest_close <= 20:
+                    continue
+
+                if stock not in volume_3m.columns:
+                    continue
+                vol = volume_3m[stock].dropna()
+                if len(vol) < 5 or vol.iloc[-5:].mean() <= 500:
+                    continue
+
+                category = "初次鈍化" if days == 3 else "持續鈍化"
+                s15.append({
+                    "類型": category,
+                    "股票代號": stock,
+                    "股票名稱": name_dict.get(stock, ""),
+                    "產業別": industry_dict.get(stock, ""),
+                    "目前K值": round(k_df[stock].iloc[-1], 1),
+                    "目前D值": round(d_df[stock].iloc[-1], 1),
+                    "連續天數": days,
+                    "今日收盤價": round(latest_close, 2),
+                })
+            except:
+                continue
+
+        s15.sort(key=lambda x: (0 if x["類型"] == "初次鈍化" else 1, -x["連續天數"]))
+        print(f"KD高檔鈍化: {len(s15)}筆")
+    except Exception as e:
+        print(f"策略十五錯誤: {e}")
+        s15 = []
+
     # 存進全域供監控頁面使用
-    global _global_s1, _global_s3, _global_s4, _global_s5, _global_s6, _global_s7
+    global _global_s1, _global_s3, _global_s4, _global_s5, _global_s6, _global_s7, _global_s15
     _global_s1  = s1
     _global_s3  = s3
     _global_s4  = s4
     _global_s5  = s5
     _global_s6  = s6
     _global_s7  = s7
+    _global_s15 = s15
 
-    return s1, s2, s3, s4, s5, s6, s7, s7b
+    return s1, s2, s3, s4, s5, s6, s7, s7b, s15
 
 
 
@@ -800,12 +1446,177 @@ _global_disposal_2m = {}
 _global_close_3m = None
 _global_high_3m = None
 _global_low_3m = None
+_global_volume_3m = None
+_global_name_dict = {}
 _global_s1 = []
 _global_s3 = []
 _global_s4 = []
 _global_s5 = []
 _global_s6 = []
 _global_s7 = []
+_global_s15 = []
+_funds_flow_cache = {"data": None, "time": None}
+_market_signal_cache = {"data": None, "time": None}
+
+# 過去20年融資維持率低於140%/150%歷史紀錄
+MARGIN_HISTORY_RECORDS = [
+    {"period": "2001-09~2001-11", "level": "< 140%", "event": "美國911事件",      "note": "指數在2001/9底反彈逾20%"},
+    {"period": "2002-07~2002-10", "level": "< 150%", "event": "安隆弊案/道瓊崩跌", "note": "台股在10月觸底大反彈"},
+    {"period": "2004-03~2004-05", "level": "< 150%", "event": "319槍擊案",         "note": "恐慌性賣壓後快速收復"},
+    {"period": "2008-09~2009-03", "level": "< 140%", "event": "金融海嘯",          "note": "2009/3 台股觸底後漲逾80%"},
+    {"period": "2011-08~2012-01", "level": "< 150%", "event": "歐債危機",          "note": "2012/1 底部後一年漲逾30%"},
+    {"period": "2015-07~2016-02", "level": "< 150%", "event": "中國股災/人民幣貶值","note": "2016/2 後大盤反彈回前高"},
+    {"period": "2018-10~2019-01", "level": "< 150%", "event": "美中貿易戰",        "note": "2019年全年台股漲23%"},
+    {"period": "2020-02~2020-05", "level": "< 140%", "event": "COVID-19 疫情",     "note": "2020/3 底部後一年漲逾80%"},
+    {"period": "2022-01~2022-10", "level": "< 150%", "event": "升息循環/俄烏戰爭", "note": "2023年台股反彈逾40%"},
+    {"period": "2024-07~2024-08", "level": "< 150%", "event": "日圓急升/大盤急跌", "note": "急跌後兩週內收復失地"},
+]
+
+# 歷史高檔警戒對照表
+HIGH_MARGIN_HISTORY_RECORDS = [
+    {"period": "2000年",  "ratio": "極高",  "event": "網路泡沫高峰",     "outcome": "之後崩跌 80%，耗時3年才觸底"},
+    {"period": "2007年",  "ratio": "過高",  "event": "金融海嘯前夕",     "outcome": "之後崩跌 60%+，金融海嘯"},
+    {"period": "2026/6月","ratio": "198%",  "event": "融資維持率高峰",   "outcome": "7月暴跌 18%"},
+]
+
+def get_market_signal_data():
+    now = datetime.now()
+    if (_market_signal_cache["data"] is not None and
+            _market_signal_cache["time"] is not None and
+            (now - _market_signal_cache["time"]).total_seconds() < 1800):
+        return _market_signal_cache["data"]
+
+    result = {
+        "margin_balance": None,
+        "maintenance_ratio": None,
+        "margin_history": [],
+        "margin_changes": {"5d": None, "10d": None, "20d": None},
+        "taiex_changes":  {"5d": None, "10d": None, "20d": None},
+        "signal": "🟢",
+        "signal_label": "正常",
+        "signal_color": "#4ade80",
+        "signal_sub": "維持率 150~170%，槓桿在安全區間",
+        "margin_vs_taiex": [],
+        "history_records": MARGIN_HISTORY_RECORDS,
+        "high_history_records": HIGH_MARGIN_HISTORY_RECORDS,
+        "error": None,
+        "update_time": now.strftime("%Y-%m-%d %H:%M"),
+    }
+
+    # ── 1. 融資資料 (FinLab：融資今日餘額 × 收盤價，估算) ─────────
+    try:
+        # 其他頁面可能改過 data.date_range，這裡先設成足夠的長度
+        data.date_range = ((now - timedelta(days=300)).strftime("%Y-%m-%d"), now.strftime("%Y-%m-%d"))
+        bal_raw = pd.DataFrame(data.get("margin_transactions:融資今日餘額"))
+        cls_raw = pd.DataFrame(data.get("price:收盤價"))
+        bal_df = bal_raw.iloc[-130:]
+        cls_df = cls_raw.reindex(index=bal_raw.index, columns=bal_raw.columns).ffill().iloc[-130:]
+        # 成本估計：近 60 日均價（融資多為近期買進）；融資成數以 60% 計
+        cost_df = cls_df.rolling(60, min_periods=20).mean()
+        mv_series   = (bal_df * cls_df).sum(axis=1) * 1000 / 1e8          # 融資市值(億元)
+        loan_series = (bal_df * cost_df).sum(axis=1) * 1000 * 0.6 / 1e8   # 估計融資金額(億元)
+        margin_series = []
+        for idx in mv_series.index:
+            mv = float(mv_series[idx]); ln = float(loan_series[idx])
+            if mv <= 0 or ln != ln or ln <= 0:
+                continue
+            try:
+                date_str = pd.to_datetime(idx).strftime("%Y-%m-%d")
+            except Exception:
+                date_str = str(idx)[:10]
+            margin_series.append({
+                "date": date_str, "balance": mv, "market_value": mv,
+                "maintenance_ratio": round(mv / ln * 100, 1),
+            })
+        margin_series.sort(key=lambda x: x["date"])
+        print(f"[market_signal] FinLab 融資資料 rows={len(margin_series)}")
+
+        if margin_series:
+            latest = margin_series[-1]
+            result["margin_balance"] = round(latest["balance"], 1)
+            result["maintenance_ratio"] = latest["maintenance_ratio"]
+            for days, key in [(5, "5d"), (10, "10d"), (20, "20d")]:
+                if len(margin_series) > days:
+                    old = margin_series[-days - 1]["balance"]
+                    new_v = margin_series[-1]["balance"]
+                    if old > 0:
+                        result["margin_changes"][key] = round((new_v - old) / old * 100, 2)
+            result["margin_history"] = margin_series[-25:]
+    except Exception as e:
+        result["error"] = f"融資資料: {e}"
+        print(f"[market_signal] 融資資料錯誤: {e}")
+
+    # ── 2. 大盤 (Yahoo Finance ^TWII) ────────────────────────
+    try:
+        taiex_url = "https://query1.finance.yahoo.com/v8/finance/chart/%5ETWII?interval=1d&range=3mo"
+        tr = requests.get(taiex_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        tj = tr.json()
+        timestamps = tj["chart"]["result"][0]["timestamp"]
+        closes     = tj["chart"]["result"][0]["indicators"]["quote"][0]["close"]
+        taiex_series = sorted(
+            [{"date": datetime.utcfromtimestamp(ts).strftime("%Y-%m-%d"), "close": c}
+             for ts, c in zip(timestamps, closes) if c is not None],
+            key=lambda x: x["date"]
+        )
+        for days, key in [(5, "5d"), (10, "10d"), (20, "20d")]:
+            if len(taiex_series) > days:
+                old = taiex_series[-days - 1]["close"]
+                new_v = taiex_series[-1]["close"]
+                if old > 0:
+                    result["taiex_changes"][key] = round((new_v - old) / old * 100, 2)
+    except Exception as e:
+        print(f"[market_signal] TAIEX資料錯誤: {e}")
+
+    # ── 3. 融資 vs 大盤對比 ───────────────────────────────────
+    comparisons = []
+    for days, key, label in [(5, "5d", "近5日"), (10, "10d", "近10日"), (20, "20d", "近20日")]:
+        mc = result["margin_changes"][key]
+        tc = result["taiex_changes"][key]
+        if mc is not None and tc is not None:
+            # 融資減少幅度 > 大盤跌幅：兩者都為負，且融資下跌更深
+            drop_exceeds = (mc < 0 and tc < 0 and abs(mc) > abs(tc))
+            comparisons.append({
+                "period": label,
+                "margin_change": mc,
+                "taiex_change": tc,
+                "margin_drop_exceeds": drop_exceeds,
+            })
+    result["margin_vs_taiex"] = comparisons
+
+    # ── 4. 燈號 ──────────────────────────────────────────────
+    mr   = result["maintenance_ratio"]
+    mc20 = result["margin_changes"]["20d"]
+    tc20 = result["taiex_changes"]["20d"]
+    drop_exceeds_20d = (mc20 is not None and tc20 is not None and
+                        mc20 < 0 and tc20 < 0 and abs(mc20) > abs(tc20))
+
+    if mr is not None and mr > 195:
+        result.update({"signal": "🔴", "signal_label": "極度過熱", "signal_color": "#dc2626",
+                        "signal_sub": "維持率 > 195%，歷史案例：2026/6月維持率198% → 7月暴跌18%"})
+    elif mr is not None and mr > 180:
+        result.update({"signal": "🟠", "signal_label": "過熱警戒", "signal_color": "#f97316",
+                        "signal_sub": "維持率 180~195%，槓桿偏高，歷史上此區間後市多有修正"})
+    elif mr is not None and mr > 170:
+        result.update({"signal": "🟡", "signal_label": "偏高注意", "signal_color": "#fbbf24",
+                        "signal_sub": "維持率 170~180%，偏高區間，留意回檔風險"})
+    elif mr is not None and mr < 140 and drop_exceeds_20d:
+        result.update({"signal": "💎", "signal_label": "強力買點", "signal_color": "#818cf8",
+                        "signal_sub": "維持率 < 140% 且融資減少 > 大盤跌幅 → 強制斷頭潮完成，歷史強反彈訊號"})
+    elif mr is not None and mr < 150:
+        result.update({"signal": "💎", "signal_label": "低檔買點", "signal_color": "#818cf8",
+                        "signal_sub": "維持率 < 150%，籌碼洗乾淨，歷史低點買進機會"})
+    elif (mc20 is not None and tc20 is not None and
+          mc20 < 0 and tc20 < 0 and abs(mc20 - tc20) < 3):
+        result.update({"signal": "🟡", "signal_label": "偏高注意", "signal_color": "#fbbf24",
+                        "signal_sub": "融資減少幅度接近大盤跌幅，持續追蹤"})
+    else:
+        result.update({"signal": "🟢", "signal_label": "正常", "signal_color": "#4ade80",
+                        "signal_sub": "維持率 150~170%，槓桿在安全區間"})
+
+    _market_signal_cache["data"] = result
+    _market_signal_cache["time"] = now
+    return result
+
 
 def get_cached_data():
     now = datetime.now()
@@ -814,11 +1625,156 @@ def get_cached_data():
         _cache["time"] = now
     return _cache["data"]
 
+
+def get_funds_flow_data():
+    """懶載入：近5日外資+投信按產業資金流向泡泡圖資料"""
+    now = datetime.now()
+    if _funds_flow_cache["data"] is not None and (now - _funds_flow_cache["time"]).total_seconds() < 1800:
+        return _funds_flow_cache["data"]
+
+    empty = {"industries": [], "stats": {"漲潮": 0, "輪動": 0, "觀望": 0, "退潮": 0}, "date_range": ""}
+
+    try:
+        finlab.login(api_token=FINLAB_API_KEY)
+        today_dt = datetime.today()
+        fetch_start = (today_dt - timedelta(days=20)).strftime("%Y-%m-%d")
+        data.date_range = (fetch_start, today_dt.strftime("%Y-%m-%d"))
+
+        # 外資 + 投信 買賣超股數
+        foreign_raw = data.get("institutional_investors_trading_summary:外陸資買賣超股數(不含外資自營商)")
+        trust_raw   = data.get("institutional_investors_trading_summary:投信買賣超股數")
+
+        foreign_df = pd.DataFrame(foreign_raw.values, index=pd.to_datetime(foreign_raw.index.astype(str)), columns=foreign_raw.columns)
+        trust_df   = pd.DataFrame(trust_raw.values,   index=pd.to_datetime(trust_raw.index.astype(str)),   columns=trust_raw.columns)
+
+        print(f"[funds_flow] foreign_df shape={foreign_df.shape}, index[-3:]={list(foreign_df.index[-3:])}")
+        print(f"[funds_flow] trust_df   shape={trust_df.shape},   index[-3:]={list(trust_df.index[-3:])}")
+        # 印出外資原始值範例（確認單位）
+        sample_col = foreign_df.columns[0]
+        print(f"[funds_flow] 外資樣本 [{sample_col}] 最後5日值: {foreign_df[sample_col].tail(5).to_dict()}")
+
+        # 取最近 5 個共同交易日
+        common_dates = foreign_df.index.intersection(trust_df.index).sort_values()
+        use_idx = common_dates[-5:] if len(common_dates) >= 5 else common_dates
+        print(f"[funds_flow] 共同交易日數={len(common_dates)}, use_idx={list(use_idx)}")
+        if len(use_idx) == 0:
+            _funds_flow_cache.update({"data": empty, "time": now})
+            return empty
+
+        foreign_5d = foreign_df.loc[use_idx]
+        trust_5d   = trust_df.loc[use_idx]
+
+        all_stocks = list(set(foreign_5d.columns.tolist()) | set(trust_5d.columns.tolist()))
+        foreign_5d = foreign_5d.reindex(columns=all_stocks).fillna(0)
+        trust_5d   = trust_5d.reindex(columns=all_stocks).fillna(0)
+        net_shares_5d = foreign_5d + trust_5d
+        print(f"[funds_flow] all_stocks 總數={len(all_stocks)}, net_shares_5d 非零欄數={int((net_shares_5d != 0).any().sum())}")
+
+        # 收盤價（優先使用全域快取）
+        close_df = _global_close_3m
+        if close_df is None:
+            print("[funds_flow] _global_close_3m 為 None，重新抓收盤價")
+            close_raw = data.get("price:收盤價")
+            close_df  = pd.DataFrame(close_raw.values, index=pd.to_datetime(close_raw.index.astype(str)), columns=close_raw.columns)
+        else:
+            print(f"[funds_flow] 使用快取 close_df shape={close_df.shape}, index[-3:]={list(close_df.index[-3:])}")
+
+        common_stocks = [s for s in all_stocks if s in close_df.columns]
+        print(f"[funds_flow] common_stocks(有收盤價的) = {len(common_stocks)} / {len(all_stocks)}")
+
+        # 確認 use_idx 是否在 close_df.index 內
+        matched_dates = [d for d in use_idx if d in close_df.index]
+        print(f"[funds_flow] use_idx 能在 close_df 找到的日期數 = {len(matched_dates)} / {len(use_idx)}")
+
+        close_5d = close_df.reindex(use_idx)[common_stocks].ffill().bfill()
+        nan_count = int(close_5d.isna().sum().sum())
+        print(f"[funds_flow] close_5d NaN 數={nan_count}")
+        # 印出單一股票的收盤與買賣超
+        if common_stocks:
+            s0 = common_stocks[0]
+            print(f"[funds_flow] 樣本股[{s0}] close_5d={close_5d[s0].to_dict()}")
+            print(f"[funds_flow] 樣本股[{s0}] net_shares={net_shares_5d[s0].to_dict()}")
+
+        # 每日淨資金（億元）= 買賣超股數 × 收盤價 / 1e8
+        net_amount_5d = net_shares_5d[common_stocks].multiply(close_5d).fillna(0) / 1e8
+        total_abs = float(net_amount_5d.abs().sum().sum())
+        print(f"[funds_flow] net_amount_5d 所有產業合計絕對值={total_abs:.4f} 億元")
+
+        # 產業分類
+        industry_dict = _global_industry_dict if _global_industry_dict else {}
+        print(f"[funds_flow] industry_dict 大小={len(industry_dict)}")
+        stocks_with_industry = sum(1 for s in common_stocks if industry_dict.get(s))
+        print(f"[funds_flow] common_stocks 中有產業分類的數量={stocks_with_industry}")
+
+        # 按產業加總每日淨資金
+        industry_daily = {}
+        for stock in common_stocks:
+            industry = industry_dict.get(stock, "")
+            if not industry:
+                continue
+            flow = net_amount_5d[stock].fillna(0)
+            if industry not in industry_daily:
+                industry_daily[industry] = flow.copy()
+            else:
+                industry_daily[industry] = industry_daily[industry] + flow
+
+        print(f"[funds_flow] 分組後產業數={len(industry_daily)}")
+
+        # 計算每產業統計與分類
+        industries = []
+        skipped_tiny = 0
+        for industry, flow_series in industry_daily.items():
+            cumul = float(round(flow_series.sum(), 2))
+            avg   = float(round(flow_series.mean(), 2))
+            abs_c = abs(cumul)
+            if abs_c < 0.05:
+                skipped_tiny += 1
+                continue
+
+            if abs_c < 0.5:
+                category = "觀望"
+            elif cumul > 0 and avg > 0:
+                category = "漲潮"
+            elif cumul < 0 and avg < 0:
+                category = "退潮"
+            else:
+                category = "輪動"
+
+            industries.append({
+                "industry": industry,
+                "cumul":     cumul,
+                "avg":       avg,
+                "abs_cumul": round(abs_c, 2),
+                "category":  category,
+            })
+
+        print(f"[funds_flow] 過濾後產業數={len(industries)}，因金額<0.05億被略過={skipped_tiny}")
+        # 印出前10大產業
+        industries_sorted_tmp = sorted(industries, key=lambda x: x["abs_cumul"], reverse=True)
+        for r in industries_sorted_tmp[:10]:
+            print(f"  {r['industry']:15s}  cumul={r['cumul']:8.2f}  avg={r['avg']:7.2f}  [{r['category']}]")
+
+        industries.sort(key=lambda x: x["abs_cumul"], reverse=True)
+        stats = {cat: sum(1 for r in industries if r["category"] == cat) for cat in ["漲潮", "輪動", "觀望", "退潮"]}
+        date_range = f"{use_idx[0].strftime('%m/%d')} ~ {use_idx[-1].strftime('%m/%d')}"
+        result = {"industries": industries, "stats": stats, "date_range": date_range}
+        print(f"[funds_flow] 最終：{len(industries)} 個產業，漲潮={stats['漲潮']} 輪動={stats['輪動']} 觀望={stats['觀望']} 退潮={stats['退潮']}")
+
+    except Exception as e:
+        import traceback
+        print(f"[funds_flow] 錯誤: {e}")
+        traceback.print_exc()
+        result = empty
+
+    _funds_flow_cache.update({"data": result, "time": now})
+    return result
+
 @app.route("/")
 def home():
-    s1, s2, s3, s4, s5, s6, s7, s7b = get_cached_data()
+    s1, s2, s3, s4, s5, s6, s7, s7b, s15 = get_cached_data()
+    s16_count = len(_s16_cache["data"]) if _s16_cache["data"] is not None else 0
     update_time = datetime.now().strftime("%Y-%m-%d %H:%M")
-    return render_template_string(HOME_TEMPLATE, counts=[len(s1), len(s3), len(s4), len(s5), len(s6), len(s7), len(s7b)], update_time=update_time)
+    return render_template_string(HOME_TEMPLATE, counts=[len(s1), len(s3), len(s4), len(s5), len(s6), len(s7), len(s7b), len(s15), s16_count], update_time=update_time)
 
 
 # 策略七獨立快取（懶載入，只有點進去才算）
@@ -936,9 +1892,123 @@ def get_s7_data():
     _s7_cache["time"] = now
     return s7
 
+_s16_cache = {"data": None, "time": None}
+
+def get_revenue_growth_data():
+    """懶載入策略16：營收連續成長（連續3個月 YoY≥30% 且 MoM≥30%）"""
+    now = datetime.now()
+    if _s16_cache["data"] is not None and (now - _s16_cache["time"]).total_seconds() < 1800:
+        return _s16_cache["data"]
+
+    s16 = []
+    try:
+        finlab.login(api_token=FINLAB_API_KEY)
+        today = datetime.today()
+        rev_start = (today - timedelta(days=550)).strftime("%Y-%m-%d")
+        data.date_range = (rev_start, today.strftime("%Y-%m-%d"))
+
+        rev = data.get("monthly_revenue:當月營收")
+        rev.index = pd.to_datetime(rev.index.astype(str))
+
+        close_3m  = _global_close_3m
+        volume_3m = _global_volume_3m
+        name_dict = _global_name_dict
+        industry_dict = _global_industry_dict
+
+        for stock in rev.columns:
+            if not is_valid_stock(stock):
+                continue
+
+            series = rev[stock].dropna()
+            if len(series) < 14:
+                continue
+
+            all_ok = True
+            yoy_list = []
+            mom_list = []
+            latest_month = None
+
+            for i in range(3):
+                idx = len(series) - 1 - i
+                curr_date = series.index[idx]
+                curr_val = series.iloc[idx]
+
+                if curr_val <= 0 or idx < 1:
+                    all_ok = False
+                    break
+
+                # MoM：與上個月比
+                prev_val = series.iloc[idx - 1]
+                if prev_val <= 0:
+                    all_ok = False
+                    break
+                mom = (curr_val / prev_val) - 1
+
+                # YoY：與去年同月比
+                target_year  = curr_date.year - 1
+                target_month = curr_date.month
+                same_month_data = series[
+                    (series.index.year == target_year) & (series.index.month == target_month)
+                ]
+                if len(same_month_data) == 0 or same_month_data.iloc[0] <= 0:
+                    all_ok = False
+                    break
+                yoy = (curr_val / same_month_data.iloc[0]) - 1
+
+                if yoy < 0.30 or mom < 0.30:
+                    all_ok = False
+                    break
+
+                if i == 0:
+                    latest_month = f"{curr_date.year}/{curr_date.month:02d}"
+
+                yoy_list.append(yoy)
+                mom_list.append(mom)
+
+            if not all_ok or len(yoy_list) < 3:
+                continue
+
+            # 股價 > 20 元
+            if close_3m is None or stock not in close_3m.columns:
+                continue
+            price_series = close_3m[stock].dropna()
+            if len(price_series) == 0:
+                continue
+            latest_price = price_series.iloc[-1]
+            if latest_price <= 20:
+                continue
+
+            # 五日均量 > 500 張
+            if volume_3m is None or stock not in volume_3m.columns:
+                continue
+            vol = volume_3m[stock].dropna()
+            if len(vol) < 5 or vol.iloc[-5:].mean() <= 500:
+                continue
+
+            s16.append({
+                "股票代號": stock,
+                "股票名稱": name_dict.get(stock, ""),
+                "產業別": industry_dict.get(stock, ""),
+                "最新月份": latest_month,
+                "YoY": f"{yoy_list[0]*100:.1f}%",
+                "MoM": f"{mom_list[0]*100:.1f}%",
+                "目前股價": round(latest_price, 2),
+            })
+
+        s16.sort(key=lambda x: float(x["YoY"].replace("%", "")), reverse=True)
+        print(f"營收連續成長: {len(s16)}筆")
+    except Exception as e:
+        print(f"策略十六錯誤: {e}")
+        s16 = []
+
+    _s16_cache["data"] = s16
+    _s16_cache["time"] = now
+    return s16
+
+
 @app.route("/strategy/<int:sid>")
 def strategy(sid):
-    s1, s2, s3, s4, s5, s6, s7, s7b = get_cached_data()
+    s1, s2, s3, s4, s5, s6, s7, s7b, s15 = get_cached_data()
     update_time = _cache["time"].strftime("%Y-%m-%d %H:%M") if _cache["time"] else datetime.now().strftime("%Y-%m-%d %H:%M")
 
     strategies = {
@@ -956,7 +2026,19 @@ def strategy(sid):
         14: {"title": "處置股", "icon": "📅", "desc": "目前正在被處置的股票，最快出關的在前",
             "stocks": s7b, "columns": ["股票代號", "股票名稱", "處置期間", "出關日", "處置第幾天", "即時股價", "昨收", "處置前高點", "處置期間最低", "回檔率", "10日均線", "20日均線"],
             "below_ma10_ids": {x["股票代號"] for x in s7b if x.get("_below_ma10")}},
+        15: None,  # KD 高檔鈍化，下方單獨處理
     }
+
+    if sid == 16:
+        s16 = get_revenue_growth_data()
+        s = {
+            "title": "營收連續成長", "icon": "💹",
+            "desc": "連續3個月 YoY≥30% 且 MoM≥30%，股價>20元，五日均量>500張，依最新YoY由高到低排列",
+            "stocks": s16,
+            "columns": ["股票代號", "股票名稱", "產業別", "最新月份", "YoY", "MoM", "目前股價"],
+        }
+        s.setdefault("below_ma10_ids", set())
+        return render_template_string(DETAIL_TEMPLATE, update_time=update_time, **s)
 
     if sid not in strategies:
         return "找不到此策略", 404
@@ -970,11 +2052,87 @@ def strategy(sid):
             "columns": ["股票代號", "股票名稱", "處置期間", "即時股價", "昨收", "2月高點", "10日均線", "20日均線"],
             "below_ma10_ids": {x["股票代號"] for x in s7_lazy if x.get("_below_ma10")},
         }
+        s.setdefault('below_ma10_ids', set())
+        return render_template_string(DETAIL_TEMPLATE, update_time=update_time, **s)
+    elif sid == 15:
+        cols = ["股票代號", "股票名稱", "產業別", "目前K值", "目前D值", "連續天數", "今日收盤價"]
+        s15_first = [x for x in s15 if x["類型"] == "初次鈍化"]
+        s15_cont  = [x for x in s15 if x["類型"] == "持續鈍化"]
+        return render_template_string(
+            KD_DETAIL_TEMPLATE,
+            update_time=update_time,
+            title="KD高檔鈍化",
+            icon="📈",
+            desc="K值連續≥80，股價>20元，五日均量>500張｜初次鈍化=第3天，持續鈍化=第4天以上",
+            columns=cols,
+            first_stocks=s15_first,
+            cont_stocks=s15_cont,
+        )
     else:
         s = strategies[sid]
+        s.setdefault('below_ma10_ids', set())
+        return render_template_string(DETAIL_TEMPLATE, update_time=update_time, **s)
 
-    s.setdefault('below_ma10_ids', set())
-    return render_template_string(DETAIL_TEMPLATE, update_time=update_time, **s)
+@app.route("/funds_flow")
+def funds_flow():
+    import json as _json
+    # 強制清快取以觸發重新計算（debug 用）
+    _funds_flow_cache.update({"data": None, "time": None})
+    flow_data   = get_funds_flow_data()
+    industries  = flow_data["industries"]
+
+    # 若真實資料為空，改用假資料讓圖表可見（確認前端正常）
+    if not industries:
+        print("[funds_flow] 真實資料為空，改用假資料 (DEMO)")
+        industries = [
+            {"industry": "半導體",    "cumul":  25.3,  "avg":  5.06, "abs_cumul": 25.3,  "category": "漲潮"},
+            {"industry": "電腦及週邊", "cumul":  12.1,  "avg":  2.42, "abs_cumul": 12.1,  "category": "漲潮"},
+            {"industry": "光電",       "cumul":  -8.5,  "avg": -1.70, "abs_cumul":  8.5,  "category": "退潮"},
+            {"industry": "金融",       "cumul":   3.2,  "avg": -0.64, "abs_cumul":  3.2,  "category": "輪動"},
+            {"industry": "生技醫療",   "cumul":  -2.1,  "avg":  0.42, "abs_cumul":  2.1,  "category": "輪動"},
+            {"industry": "航運",       "cumul":   0.3,  "avg":  0.06, "abs_cumul":  0.3,  "category": "觀望"},
+            {"industry": "鋼鐵",       "cumul":  -5.8,  "avg": -1.16, "abs_cumul":  5.8,  "category": "退潮"},
+            {"industry": "通訊網路",   "cumul":   7.4,  "avg":  1.48, "abs_cumul":  7.4,  "category": "漲潮"},
+        ]
+        date_range = "DEMO（真實資料暫無）"
+        stats = {cat: sum(1 for r in industries if r["category"] == cat) for cat in ["漲潮", "輪動", "觀望", "退潮"]}
+    else:
+        date_range = flow_data["date_range"]
+        stats      = flow_data["stats"]
+
+    industries_json = _json.dumps(industries, ensure_ascii=False)
+    print(f"[funds_flow] 傳到前端 industries_json 前100字元: {industries_json[:100]}")
+
+    update_time = datetime.now().strftime("%Y-%m-%d %H:%M")
+    return render_template_string(
+        FUNDS_FLOW_TEMPLATE,
+        date_range=date_range,
+        stats=stats,
+        industries_json=industries_json,
+        update_time=update_time,
+    )
+
+
+@app.route("/market_signal")
+def market_signal():
+    d = get_market_signal_data()
+    return render_template_string(
+        MARKET_SIGNAL_TEMPLATE,
+        signal=d["signal"],
+        signal_label=d["signal_label"],
+        signal_color=d["signal_color"],
+        signal_sub=d["signal_sub"],
+        margin_balance=d["margin_balance"],
+        maintenance_ratio=d["maintenance_ratio"],
+        margin_changes=d["margin_changes"],
+        taiex_changes=d["taiex_changes"],
+        margin_vs_taiex=d["margin_vs_taiex"],
+        history_records=d["history_records"],
+        high_history_records=d["high_history_records"],
+        error=d["error"],
+        update_time=d["update_time"],
+    )
+
 
 TELEGRAM_TOKEN = "8721511256:AAFVhKoVQgfu43288ivwVaLxgoIVNFRtXKs"
 TELEGRAM_CHAT_ID = "7449081850"
@@ -1027,11 +2185,11 @@ def check_and_notify_s7():
 
 # 啟動排程器
 scheduler = BackgroundScheduler(timezone="Asia/Taipei")
-scheduler.add_job(lambda: (_cache.update({"data": None, "time": None}), _s7_cache.update({"data": None, "time": None})), "cron", hour=15, minute=0)
+scheduler.add_job(lambda: (_cache.update({"data": None, "time": None}), _s7_cache.update({"data": None, "time": None}), _s16_cache.update({"data": None, "time": None}), _funds_flow_cache.update({"data": None, "time": None}), _market_signal_cache.update({"data": None, "time": None})), "cron", hour=15, minute=0)
 scheduler.add_job(check_and_notify_s7, "interval", minutes=5)
 scheduler.start()
 
 if __name__ == "__main__":
     port = 5000
-    print(f"🚀 啟動中，請用瀏覽器開啟 http://127.0.0.1:{port}")
+    print(f"Starting server at http://127.0.0.1:{port}")
     app.run(host="127.0.0.1", port=port, debug=True)

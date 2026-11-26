@@ -1,7 +1,8 @@
 {
   "permissions": {
     "allow": [
-      "Bash(python *)"
+      "Bash(python *)",
+      "Bash(curl -s http://127.0.0.1:5000/market_signal)"
     ]
   }
 }
