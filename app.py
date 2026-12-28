@@ -126,6 +126,13 @@ HOME_TEMPLATE = """
             <div class="card-count">{{ counts[8] }}</div>
             <div class="card-count-label">符合股票數</div>
         </a>
+        <a href="/strategy/17" class="card">
+            <div class="card-icon">🗓️</div>
+            <div class="card-title">週K 3K突破</div>
+            <div class="card-desc">上一個完整週的週最高價突破前2週最高價，附週KD、季線/年線位置</div>
+            <div class="card-count">{{ counts[9] }}</div>
+            <div class="card-count-label">符合股票數</div>
+        </a>
     </div>
 
     <div class="section-title">🔍 市場分析</div>
@@ -264,6 +271,7 @@ function exportCSV() {
     var rows = table.querySelectorAll('tr');
     var lines = [];
     rows.forEach(function(row) {
+        if (row.style.display === 'none') return;
         var cells = row.querySelectorAll('th, td');
         var rowData = Array.from(cells).map(function(cell) {
             var text = cell.textContent.trim().replace(/,/g, '，');
@@ -271,20 +279,7 @@ function exportCSV() {
         });
         lines.push(rowData.join(','));
     });
-    var csv = '\ufeff' + lines.join('
-');
-    var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = '{{ title }}_' + new Date().toISOString().slice(0,10) + '.csv';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-});
-        lines.push(rowData.join(','));
-    });
-    var csv = '\ufeff' + lines.join('
-');
+    var csv = '\\ufeff' + lines.join('\\n');
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -417,7 +412,7 @@ function exportCSV() {
     allData.forEach(function(row){
         lines.push(cols.map(function(c){ return '"'+(row[c]||'').toString().replace(/,/g,'，')+'"'; }).join(','));
     });
-    var csv = '﻿' + lines.join('\n');
+    var csv = '﻿' + lines.join('\\n');
     var blob = new Blob([csv], {type:'text/csv;charset=utf-8;'});
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -1448,6 +1443,7 @@ _global_high_3m = None
 _global_low_3m = None
 _global_volume_3m = None
 _global_name_dict = {}
+_global_industry_dict = {}
 _global_s1 = []
 _global_s3 = []
 _global_s4 = []
@@ -1773,8 +1769,9 @@ def get_funds_flow_data():
 def home():
     s1, s2, s3, s4, s5, s6, s7, s7b, s15 = get_cached_data()
     s16_count = len(_s16_cache["data"]) if _s16_cache["data"] is not None else 0
+    s17_count = len(_s17_cache["data"]["stocks"]) if _s17_cache["data"] is not None else "點擊載入"
     update_time = datetime.now().strftime("%Y-%m-%d %H:%M")
-    return render_template_string(HOME_TEMPLATE, counts=[len(s1), len(s3), len(s4), len(s5), len(s6), len(s7), len(s7b), len(s15), s16_count], update_time=update_time)
+    return render_template_string(HOME_TEMPLATE, counts=[len(s1), len(s3), len(s4), len(s5), len(s6), len(s7), len(s7b), len(s15), s16_count, s17_count], update_time=update_time)
 
 
 # 策略七獨立快取（懶載入，只有點進去才算）
@@ -2006,6 +2003,140 @@ def get_revenue_growth_data():
     return s16
 
 
+_s17_cache = {"data": None, "time": None}
+
+
+def compute_weekly_3k(open_df, high_df, low_df, close_df, vol_df, today=None,
+                      name_dict=None, industry_dict=None, min_price=20, min_vol_lots=500):
+    """週K 3K法突破（天機圖手冊）：
+    上一個完整週的週最高價 > 前2週最高價的最高者。
+    回傳 (stocks, week_label)。資料皆為日線 DataFrame（index=日期, columns=股票代號）。"""
+    name_dict = name_dict or {}
+    industry_dict = industry_dict or {}
+    today = pd.Timestamp(today or datetime.today().date())
+    rule = "W-FRI"
+    wo = open_df.resample(rule).first()
+    wh = high_df.resample(rule).max()
+    wl = low_df.resample(rule).min()
+    wc = close_df.resample(rule).last()
+    days = close_df.resample(rule).count()
+    wv = vol_df.resample(rule).sum() / days.replace(0, float("nan")) / 1000  # 週日均量（張）
+    ma60 = close_df.rolling(60, min_periods=60).mean().resample(rule).last()
+    ma240 = close_df.rolling(240, min_periods=240).mean().resample(rule).last()
+
+    # 只用「已經收完」的週：本週還沒結束就往前一週
+    last_data_day = close_df.index.max()
+    this_week_end = (today + pd.offsets.Week(weekday=4)) if today.weekday() != 4 else today
+    week_labels = list(wc.index)
+    target = week_labels[-1]
+    if target >= this_week_end and not (today.weekday() == 4 and last_data_day.normalize() == today):
+        target = week_labels[-2]
+    ti = week_labels.index(target)
+    if ti < 2:
+        return [], str(target)[:10]
+
+    # 週KD(9)，算法與日KD策略相同
+    low9 = wl.rolling(9, min_periods=1).min()
+    high9 = wh.rolling(9, min_periods=1).max()
+    denom = (high9 - low9)
+    denom[denom == 0] = float("nan")
+    rsv = ((wc - low9) / denom * 100).clip(0, 100).fillna(50)
+    k_w = rsv.ewm(alpha=1/3, adjust=False).mean()
+    d_w = k_w.ewm(alpha=1/3, adjust=False).mean()
+
+    prev_hi = wh.iloc[ti-2:ti].max()
+    prev_lo = wl.iloc[ti-2:ti].min()
+    h, l, c, o = wh.iloc[ti], wl.iloc[ti], wc.iloc[ti], wo.iloc[ti]
+    c_prev = wc.iloc[ti-1]
+    week_start = close_df.index[close_df.index > week_labels[ti-1]].min()
+    week_last = close_df.index[close_df.index <= target].max()
+
+    stocks = []
+    for sid in wc.columns:
+        try:
+            if not is_valid_stock(sid):
+                continue
+            hv, ph, cv = h[sid], prev_hi[sid], c[sid]
+            if pd.isna(hv) or pd.isna(ph) or pd.isna(cv) or not hv > ph:
+                continue
+            if cv <= min_price:
+                continue
+            vol = wv[sid].iloc[ti]
+            if pd.isna(vol) or vol < min_vol_lots:
+                continue
+            breakout = max(ph, o[sid]) if not pd.isna(o[sid]) else ph
+            chg = (cv / c_prev[sid] - 1) if c_prev[sid] and not pd.isna(c_prev[sid]) else float("nan")
+            k_now, d_now = k_w[sid].iloc[ti], d_w[sid].iloc[ti]
+            k_prev = k_w[sid].iloc[ti-1]
+            m60, m240 = ma60[sid].iloc[ti], ma240[sid].iloc[ti]
+            above60 = (not pd.isna(m60)) and cv > m60
+            above240 = (not pd.isna(m240)) and cv > m240
+            latest = close_df[sid].dropna()
+            stocks.append({
+                "股票代號": sid,
+                "股票名稱": name_dict.get(sid, ""),
+                "產業別": industry_dict.get(sid, ""),
+                "突破價": round(float(breakout), 2),
+                "週最高": round(float(hv), 2),
+                "週收盤": round(float(cv), 2),
+                "收盤站穩突破價": "是" if cv >= ph else "否",
+                "週漲幅": f"{chg*100:.1f}%" if chg == chg else "-",
+                "週K": round(float(k_now), 1),
+                "週D": round(float(d_now), 1),
+                "前週K<50": "是" if k_prev < 50 else "否",
+                "站上季線": "是" if above60 else ("資料不足" if pd.isna(m60) else "否"),
+                "站上年線": "是" if above240 else ("資料不足" if pd.isna(m240) else "否"),
+                "前2週最低（跌破出場）": round(float(prev_lo[sid]), 2),
+                "週日均量(張)": int(round(float(vol))),
+                "最新收盤": round(float(latest.iloc[-1]), 2) if len(latest) else "-",
+                "_score": int(bool(k_prev < 50)) + int(bool(above60)) + int(bool(above240)),
+                "_chg": float(chg) if chg == chg else -9.0,
+            })
+        except Exception:
+            continue
+
+    # 手冊條件越多越前面：前週KD<50、站上季線、站上年線；同分依週漲幅
+    stocks.sort(key=lambda x: (-x["_score"], -x["_chg"]))
+    for x in stocks:
+        x.pop("_score", None); x.pop("_chg", None)
+    period = f"{week_start.strftime('%Y/%m/%d')}~{week_last.strftime('%m/%d')}" if pd.notna(week_start) else str(target)[:10]
+    return stocks, period
+
+
+def get_weekly_3k_data():
+    """懶載入策略17：週K 3K突破"""
+    now = datetime.now()
+    if _s17_cache["data"] is not None and (now - _s17_cache["time"]).total_seconds() < 1800:
+        return _s17_cache["data"]
+    result = {"stocks": [], "period": ""}
+    try:
+        finlab.login(api_token=FINLAB_API_KEY)
+        today = datetime.today()
+        start = (today - timedelta(days=420)).strftime("%Y-%m-%d")
+        data.date_range = (start, today.strftime("%Y-%m-%d"))
+
+        def to_df(x):
+            return pd.DataFrame(x.values, index=pd.to_datetime(x.index.astype(str)), columns=x.columns)
+
+        o = to_df(data.get("price:開盤價"))
+        h = to_df(data.get("price:最高價"))
+        l = to_df(data.get("price:最低價"))
+        c = to_df(data.get("price:收盤價"))
+        v = to_df(data.get("price:成交股數"))
+        cols = [s for s in c.columns if s in o.columns and s in h.columns and s in l.columns and s in v.columns]
+        stocks, period = compute_weekly_3k(o[cols], h[cols], l[cols], c[cols], v[cols], today=today.date(),
+                                           name_dict=_global_name_dict, industry_dict=_global_industry_dict)
+        result = {"stocks": stocks, "period": period}
+        print(f"週K 3K突破（{period}）: {len(stocks)}筆")
+    except Exception as e:
+        import traceback
+        print(f"策略十七錯誤: {e}")
+        traceback.print_exc()
+    _s17_cache["data"] = result
+    _s17_cache["time"] = now
+    return result
+
+
 @app.route("/strategy/<int:sid>")
 def strategy(sid):
     s1, s2, s3, s4, s5, s6, s7, s7b, s15 = get_cached_data()
@@ -2036,6 +2167,19 @@ def strategy(sid):
             "desc": "連續3個月 YoY≥30% 且 MoM≥30%，股價>20元，五日均量>500張，依最新YoY由高到低排列",
             "stocks": s16,
             "columns": ["股票代號", "股票名稱", "產業別", "最新月份", "YoY", "MoM", "目前股價"],
+        }
+        s.setdefault("below_ma10_ids", set())
+        return render_template_string(DETAIL_TEMPLATE, update_time=update_time, **s)
+
+    if sid == 17:
+        s17 = get_weekly_3k_data()
+        s = {
+            "title": "週K 3K突破", "icon": "🗓️",
+            "desc": f"週K區間 {s17['period']}｜週最高價突破前2週最高價（天機圖3K法），股價>20元、週日均量≥500張｜"
+                    "排序：前週K<50、站上季線、站上年線符合越多越前面；跌破「前2週最低」為週3K賣出訊號",
+            "stocks": s17["stocks"],
+            "columns": ["股票代號", "股票名稱", "產業別", "突破價", "週最高", "週收盤", "收盤站穩突破價", "週漲幅",
+                        "週K", "週D", "前週K<50", "站上季線", "站上年線", "前2週最低（跌破出場）", "週日均量(張)", "最新收盤"],
         }
         s.setdefault("below_ma10_ids", set())
         return render_template_string(DETAIL_TEMPLATE, update_time=update_time, **s)
@@ -2185,7 +2329,7 @@ def check_and_notify_s7():
 
 # 啟動排程器
 scheduler = BackgroundScheduler(timezone="Asia/Taipei")
-scheduler.add_job(lambda: (_cache.update({"data": None, "time": None}), _s7_cache.update({"data": None, "time": None}), _s16_cache.update({"data": None, "time": None}), _funds_flow_cache.update({"data": None, "time": None}), _market_signal_cache.update({"data": None, "time": None})), "cron", hour=15, minute=0)
+scheduler.add_job(lambda: (_cache.update({"data": None, "time": None}), _s7_cache.update({"data": None, "time": None}), _s16_cache.update({"data": None, "time": None}), _s17_cache.update({"data": None, "time": None}), _funds_flow_cache.update({"data": None, "time": None}), _market_signal_cache.update({"data": None, "time": None})), "cron", hour=15, minute=0)
 scheduler.add_job(check_and_notify_s7, "interval", minutes=5)
 scheduler.start()
 
